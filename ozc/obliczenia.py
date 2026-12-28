@@ -9,9 +9,14 @@ from dataclasses import dataclass, field
 from . import grunt, przegrody
 from .dane import ZRODLO_DOMYSLNE, BladDanych, Dane
 from .dobor import kontrola_paliwa
-from .geometria import Geometria, oblicz_geometrie
+from .geometria import Geometria, jak_w_purmo, oblicz_geometrie
 from .konfiguracja import wczytaj_konfiguracje
 from .pola import POLA_WEJSCIOWE, SEKCJA_POLA
+from .straty import strata_gruntu, strata_przenikania, strata_wentylacji
+
+
+# Wysokość pomieszczeń podana przez audytora lub człowieka (a nie wyliczona z wysokości ścian).
+ZRODLA_PEWNE = {"protokół", "uzupełnione przez człowieka"}
 
 
 @dataclass
@@ -80,6 +85,14 @@ def etykieta_z_sekcja(klucz: str) -> str:
     return f"{POLA_WEJSCIOWE[klucz].etykieta} ({SEKCJA_POLA[klucz]})"
 
 
+def _strop_potrzebny(d: Dane) -> bool:
+    """Czy nad ostatnią ogrzewaną kondygnacją jest strop (a nie sam dach)."""
+    poddasze = d.get("poddasze_uzytkowe") == "Tak"
+    if jak_w_purmo(wczytaj_konfiguracje()):
+        return not poddasze
+    return not poddasze or d.get("strych_nieogrzewany", "Tak") == "Tak" or d.get("dach_rodzaj") == "Płaski"
+
+
 def brakujace_pola(d: Dane) -> list[str]:
     """Klucze pól niezbędnych do obliczeń, których brakuje (puste = można liczyć)."""
     braki: list[str] = []
@@ -98,7 +111,10 @@ def brakujace_pola(d: Dane) -> list[str]:
             if d.get(izolacja) not in (None, "Brak", "Pustka powietrzna"):
                 wymagaj(grubosc)
 
-    wymagaj("strefa", "t_int", "h_parter")
+    purmo = jak_w_purmo(wczytaj_konfiguracje())  # bryła z rzutu i liczby kondygnacji — wysokości i skosy niepotrzebne
+    wymagaj("strefa", "t_int")
+    if not purmo:
+        wymagaj("h_parter")
     if str(d.get("obrys", "Prostokąt")).startswith("Inny"):
         wymagaj("pole_zabudowy", "obwod")
     else:
@@ -130,17 +146,19 @@ def brakujace_pola(d: Dane) -> list[str]:
         wymagaj("h_piwnicy")
         przegroda("fund_U_reczne", "fund_material", "fund_grubosc", izolacja="fund_izolacja",
                   grubosc="fund_izolacja_grubosc")
-    if d.get("liczba_pieter", 0) > 0:
+    if d.get("liczba_pieter", 0) > 0 and not purmo:
         wymagaj("h_pietra")
 
     dach = d.get("dach_rodzaj", "Skośny dwuspadowy")
     poddasze = d.get("poddasze_uzytkowe") == "Tak"
     if poddasze:
-        wymagaj("h_poddasza")
-        if dach != "Płaski":
-            wymagaj("kat_dachu")
+        if not purmo:
+            wymagaj("h_poddasza")
+        if dach != "Płaski" or purmo:
+            if not purmo:
+                wymagaj("kat_dachu")
             przegroda("dach_U_reczne", izolacja="dach_izolacja", grubosc="dach_izolacja_grubosc")
-    if (poddasze and d.get("strych_nieogrzewany", "Tak") == "Tak") or not poddasze or dach == "Płaski":
+    if _strop_potrzebny(d):
         przegroda("strop_U_reczne", "strop_konstrukcja", izolacja="strop_izolacja",
                   grubosc="strop_izolacja_grubosc")
     return braki
@@ -157,9 +175,10 @@ def zalozenia_kluczowe(dane: Dane) -> dict[str, float]:
     _domysl_brakujace(d, [])
     poddasze = d.get("poddasze_uzytkowe") == "Tak"
     dach = d.get("dach_rodzaj", "Skośny dwuspadowy")
-    strop_potrzebny = (poddasze and d.get("strych_nieogrzewany", "Tak") == "Tak") or not poddasze or dach == "Płaski"
+    purmo = jak_w_purmo(wczytaj_konfiguracje())
+    strop_potrzebny = _strop_potrzebny(d)
     wynik = {}
-    for k, potrzebny in (("strop_izolacja_grubosc", strop_potrzebny), ("dach_izolacja_grubosc", poddasze and dach != "Płaski")):
+    for k, potrzebny in (("strop_izolacja_grubosc", strop_potrzebny), ("dach_izolacja_grubosc", poddasze and (purmo or dach != "Płaski"))):
         if potrzebny and dane.get(k) is None and d.zrodla.get(k) == ZRODLO_DOMYSLNE:
             wynik[k] = d.get(k)
     return wynik
@@ -170,6 +189,32 @@ def pola_do_uzupelnienia(dane: Dane) -> list[str]:
     d = dane.kopia()
     _domysl_brakujace(d, [])
     return brakujace_pola(d)
+
+
+def _podpowiedz_izolacji_cm(d: Dane, zal: dict) -> float:
+    """Typowe ocieplenie dachu/stropu dla roku budowy — podpowiedź, którą człowiek musi potwierdzić."""
+    rok = d.get("rok_budowy") or 0
+    cm = zal["izolacja_stropu_brak_cm"][0]
+    for od, wartosc in zip(zal["izolacja_stropu_brak_lata"], zal["izolacja_stropu_brak_cm"]):
+        if rok >= od:
+            cm = wartosc
+    return cm
+
+
+def widelki(dane: Dane) -> tuple[float, float] | None:
+    """(min, max) Φ_HL [W], gdy audyt nie podaje ocieplenia dachu/stropu; None = nic nie jest zgadywane."""
+    klucze = list(zalozenia_kluczowe(dane))
+    if not klucze:
+        return None
+    zal = wczytaj_konfiguracje()["zalozenia"]
+    wyniki = []
+    for cm in zal["izolacja_stropu_widelki_cm"]:
+        d = dane.kopia()
+        for k in klucze:
+            d.wartosci[k] = cm
+            d.wartosci[k.removesuffix("_grubosc")] = zal["izolacja_stropu_brak"]
+        wyniki.append(oblicz(d).phi_HL)
+    return min(wyniki), max(wyniki)
 
 
 def _domysl_brakujace(d: Dane, notatki: list[str]) -> None:
@@ -196,13 +241,14 @@ def _domysl_brakujace(d: Dane, notatki: list[str]) -> None:
 
     # Strop / dach bez podanej izolacji: audyty często pomijają ocieplenie — założenie jawne, do potwierdzenia.
     zal = wczytaj_konfiguracje()["zalozenia"]
+    podpowiedz_cm = _podpowiedz_izolacji_cm(d, zal)
     for izol, grub, u_reczne in (("strop_izolacja", "strop_izolacja_grubosc", "strop_U_reczne"),
                                  ("dach_izolacja", "dach_izolacja_grubosc", "dach_U_reczne")):
         izolacja_podana = d.get(izol) is not None and d.zrodla.get(izol) != ZRODLO_DOMYSLNE
         if d.get(u_reczne) is None and d.get(grub) is None and not izolacja_podana:
             d.wartosci.pop(izol, None)
             przyjmij(izol, zal["izolacja_stropu_brak"], "audyt nie podaje izolacji")
-            przyjmij(grub, zal["izolacja_stropu_brak_cm"], "audyt nie podaje izolacji")
+            przyjmij(grub, podpowiedz_cm, "audyt nie podaje izolacji — typowo dla roku budowy")
 
 
 # ---------------------------------------------------------------------------
@@ -243,11 +289,10 @@ def wspolczynniki_U(d: Dane) -> dict[str, float]:
             d.get("okna_typ"), d.get("okna_rok"), d.get("okna_material")))
     if d.get("drzwi_U_reczne") is not None or d.get("drzwi_rok"):
         U["drzwi"] = _u(d, "drzwi_U_reczne", lambda: przegrody.u_drzwi(d.get("drzwi_rok")))
-    # U okien/drzwi wpisane z audytu to zwykle wartości katalogowe — bez strat na osadzeniu.
-    dodatek = wczytaj_konfiguracje()["norma"].get("dodatek_U_okna_drzwi", 0.0)
-    for k, reczne in (("okna", "okna_U_reczne"), ("drzwi", "drzwi_U_reczne")):
-        if k in U and d.get(reczne) is not None:
-            U[k] += dodatek
+    if wczytaj_konfiguracje()["norma"].get("okna_standard_purmo"):
+        for k, klucz_u, norma in (("okna", "okna_U_reczne", "U_okna_purmo"), ("drzwi", "drzwi_U_reczne", "U_drzwi_purmo")):
+            if k in U and d.zrodla.get(klucz_u) != "uzupełnione przez człowieka":
+                U[k] = max(U[k], wczytaj_konfiguracje()["norma"][norma])
     return U
 
 
@@ -300,11 +345,19 @@ def oblicz(dane: Dane) -> Wynik:
     U = wspolczynniki_U(d)
     geo = oblicz_geometrie(d, cfg)
     notatki.extend(geo.notatki)
+    if n.get("okna_standard_purmo"):
+        notatki.append(f"Okna co najmniej U = {n['U_okna_purmo']}, drzwi {n['U_drzwi_purmo']} W/m²K — standard z szablonu "
+                       "Purmo firmy. Wartość wpisana ręcznie ma pierwszeństwo.")
     kroki += ["", "### 2. Geometria",
               f"- Obrys zewn. {geo.dlugosc:.2f} × {geo.szerokosc:.2f} m, grubość ścian {geo.grubosc_scian:.2f} m",
               f"- Rzut w świetle ścian: {geo.pole_wewn:.1f} m², obwód zewn. (bez ścian wspólnych) {geo.obwod_zewn:.2f} m"]
     for nazwa, pole, kub in geo.kondygnacje:
         kroki.append(f"- {nazwa}: pow. {pole:.1f} m², kubatura {kub:.1f} m³")
+    a_elew = d.get("sciany_pow_elewacji")
+    elewacje_bledne = False
+    if a_elew:
+        lo, hi = cfg["geometria"]["elewacje_zakres"]
+        elewacje_bledne = not lo * geo.sciany_brutto <= a_elew <= hi * geo.sciany_brutto
     kroki.append(f"- **Kubatura ogrzewana V = {geo.kubatura:.1f} m³**, pow. ogrzewana ≈ {geo.pow_ogrzewana:.1f} m² "
                  "(PN-ISO 9836: poddasze 100% przy h ≥ 2,2 m, 50% przy 1,4–2,2 m)")
 
@@ -342,7 +395,7 @@ def oblicz(dane: Dane) -> Wynik:
     dodaj("Ściany do sąsiada", geo.sciany_sasiad, U["sciana"], dU_=0.0, b=b_sas,
           uwaga=f"θ sąsiada {n['sasiad']['theta_sasiad']:g} °C")
     for e in elementy:
-        e.phi = e.H * dT
+        e.phi = strata_przenikania(e.A, e.U + e.dU_tb, dT, e.b)
 
     kroki += ["", "### 3. Przenikanie przez przegrody (bez gruntu)",
               f"Φ = A · (U + ΔU_tb) · b · ΔT, ΔU_tb = {dU} W/m²K (mostki, metoda uproszczona)", "",
@@ -358,12 +411,12 @@ def oblicz(dane: Dane) -> Wynik:
     G_w = n["G_w_plytko"] if d.get("woda_gruntowa_plytko") == "Tak" else n["G_w"]
     lam = n["lambda_grunt"]
     wsp = n["fg1"] * fg2 * G_w
-    b_prim = grunt.wymiar_charakterystyczny(geo.pole_wewn, geo.obwod_wewn_eksponowany)
+    b_prim = grunt.wymiar_charakterystyczny(geo.pole_podlogi, geo.obwod_zewn)
     grunt_kroki = []
     if geo.podloga_grunt:
         u_eq = grunt.u_plyty_na_gruncie(b_prim, geo.grubosc_scian, U["podloga"], lam)
         e = Element("Podłoga na gruncie", geo.podloga_grunt, u_eq, 0.0, wsp)
-        e.phi = e.H * dT
+        e.phi = strata_gruntu(e.A, e.U, th_i, th_me, G_w, n["fg1"])
         elementy.append(e)
         grunt_kroki.append(f"- Podłoga: U konstrukcji {U['podloga']:.3f} → U_equiv = {u_eq:.3f} W/m²K "
                            f"(ISO 13370, płyta na gruncie), A = {geo.podloga_grunt:.1f} m², Φ = {e.phi:.0f} W")
@@ -373,7 +426,7 @@ def oblicz(dane: Dane) -> Wynik:
         for grupa, A, u_eq in (("Podłoga piwnicy", geo.piwnica_podloga, u_bf),
                                ("Ściany piwnicy w gruncie", geo.piwnica_sciany_grunt, u_bw)):
             e = Element(grupa, A, u_eq, 0.0, wsp)
-            e.phi = e.H * dT
+            e.phi = strata_gruntu(e.A, e.U, th_i, th_me, G_w, n["fg1"])
             elementy.append(e)
             grunt_kroki.append(f"- {grupa}: U_equiv = {u_eq:.3f} W/m²K, A = {A:.1f} m², Φ = {e.phi:.0f} W")
     if grunt_kroki:
@@ -381,7 +434,7 @@ def oblicz(dane: Dane) -> Wynik:
                   "Φ = fg1 · fg2 · A · U_equiv · G_w · ΔT",
                   f"- fg1 = {n['fg1']}, fg2 = (θint − θm,e)/(θint − θe) = ({th_i:g} − {th_me})/{dT:g} = {fg2:.3f}, "
                   f"G_w = {G_w}",
-                  f"- B' = A / (0,5·P) = {geo.pole_wewn:.1f} / (0,5 · {geo.obwod_wewn_eksponowany:.2f}) = {b_prim:.2f} m",
+                  f"- B' = A / (0,5·P) = {geo.pole_podlogi:.1f} / (0,5 · {geo.obwod_zewn:.2f}) = {b_prim:.2f} m",
                   *grunt_kroki]
 
     phi_T = sum(e.phi for e in elementy)
@@ -391,10 +444,12 @@ def oblicz(dane: Dane) -> Wynik:
     dekl = d.get("pow_ogrz_dekl")
     if cfg["geometria"].get("kubatura_z_deklaracji") and dekl and geo.pow_ogrzewana:
         # Wymiary ścian obejmują często części nieogrzewane (garaż, ganek, poddasze nieużytkowe) —
-        # wentylowana jest tylko powierzchnia ogrzewana z audytu, przy wysokości wynikającej z geometrii.
-        V = geo.kubatura * dekl / geo.pow_ogrzewana
-        kroki += ["", f"Kubatura wentylowana z powierzchni deklarowanej: {geo.kubatura:.0f} m³ × {dekl:g} / "
-                      f"{geo.pow_ogrzewana:.0f} m² = {V:.0f} m³"]
+        # wentylowana jest tylko powierzchnia ogrzewana z audytu.
+        zmierzona = d.zrodla.get("h_parter") in ZRODLA_PEWNE
+        h_went = geo.kubatura / geo.pow_ogrzewana if zmierzona else cfg["geometria"]["wysokosc_pomieszczen"]
+        V = dekl * h_went
+        kroki += ["", f"Kubatura wentylowana: {dekl:g} m² (z audytu) × {h_went:.2f} m "
+                      f"({'z wysokości w audycie' if zmierzona else 'typowa wysokość pomieszczeń'}) = {V:.0f} m³"]
     n50 = n["n50"][d.get("szczelnosc")]
     e_osl = n["e_oslonienie"][d.get("oslonienie")]
     eps = (n["epsilon_do_10m"] if geo.wysokosc <= 10 else
@@ -412,7 +467,7 @@ def oblicz(dane: Dane) -> Wynik:
         v_obl = v_inf_bud + v_min * (1 - eta)
         opis_v = (f"V̇ = 0,5·V̇_inf + V̇_nawiew·(1 − η) = {v_inf_bud:.1f} + {v_min:.1f}·(1 − {eta:.2f}) "
                   f"= {v_obl:.1f} m³/h (nawiew = n_min·V)")
-    phi_V = 0.34 * v_obl * dT
+    phi_V = strata_wentylacji(v_obl, dT)
     wentylacja = {"V": V, "n50": n50, "e": e_osl, "epsilon": eps, "V_inf": v_inf, "V_min": v_min,
                   "V_obl": v_obl, "eta": eta, "rodzaj": went}
     kroki += ["", "### 5. Wentylacja",
@@ -443,6 +498,9 @@ def oblicz(dane: Dane) -> Wynik:
             ostrzezenia.append(opis + " — prawdopodobnie błąd wymiarów lub liczby kondygnacji, sprawdź.")
         elif abs(roznica) > cfg["geometria"]["rozbieznosc_powierzchni"]:
             notatki.append(opis + " (zwykle część bryły jest nieogrzewana; wentylację liczono z powierzchni deklarowanej).")
+    if elewacje_bledne:
+        ostrzezenia.append(f"Ściany z obrysu ({geo.sciany_brutto:.0f} m²) i z sumy elewacji w audycie ({a_elew:g} m²) mocno się "
+                           "różnią — sprawdź długość, szerokość i liczbę kondygnacji. Policzono z obrysu.")
     for e in elementy:
         if e.grupa in ("Strop pod strychem", "Dach skośny", "Stropodach") and e.U > 1.0:
             ostrzezenia.append(f"{e.grupa} bez ocieplenia (U = {e.U:.2f}) daje {e.phi / 1000:.1f} kW strat — "

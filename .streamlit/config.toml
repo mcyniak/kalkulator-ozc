@@ -1,14 +1,36 @@
 # Wygląd aplikacji (kolory FlexiPower Group). start.py przekazuje te ustawienia także wersji .exe.
+[client]
+toolbarMode = "minimal"            # bez „Deploy” i menu programisty
+
 [theme]
 base = "light"
-primaryColor = "#E5394B"
+primaryColor = "#D02C3F"           # czerwień FlexiPower przyciemniona do czytelnego białego tekstu na przycisku
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4F5F7"
 textColor = "#1E2329"
-linkColor = "#C62D3E"
-borderColor = "#E3E5EA"
-baseRadius = "0.6rem"
+linkColor = "#B92538"
+borderColor = "#DDE0E6"
+baseRadius = "0.5rem"
 showWidgetBorder = true
+dataframeHeaderBackgroundColor = "#F4F5F7"
+redColor = "#C4283A"
+redBackgroundColor = "#FDEDEF"
+redTextColor = "#9E1F2E"
+orangeColor = "#B45F06"
+orangeBackgroundColor = "#FFF1DD"
+orangeTextColor = "#7F4300"
+yellowColor = "#B47B06"
+yellowBackgroundColor = "#FFF5DC"
+yellowTextColor = "#6F4A00"
+greenColor = "#1E7F47"
+greenBackgroundColor = "#E8F5ED"
+greenTextColor = "#17623A"
+blueColor = "#2F639C"
+blueBackgroundColor = "#EDF3FA"
+blueTextColor = "#234B7A"
+grayColor = "#5B6470"
+grayBackgroundColor = "#EEF0F3"
+grayTextColor = "#5B6470"
 
 [theme.sidebar]
-backgroundColor = "#F7F7F9"
+backgroundColor = "#F4F5F7"

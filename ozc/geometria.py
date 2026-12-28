@@ -2,8 +2,8 @@
 
 Konwencja wymiarów:
   - ściany, dach, stropy — wymiary ZEWNĘTRZNE (obrys z protokołu),
-  - podłoga na gruncie, kubatura, powierzchnia ogrzewana — wymiary WEWNĘTRZNE
-    (obrys minus grubość ścian), zgodnie z PN-EN ISO 13370 dla gruntu.
+  - podłoga na gruncie — w OSIACH ścian (obrys minus jedna grubość ściany), jak w Purmo OZC,
+  - kubatura, powierzchnia ogrzewana — wymiary WEWNĘTRZNE (obrys minus dwie grubości ścian).
 Ścianki działowe pomijamy (kubatura nieco zawyżona — bezpieczniej).
 """
 from __future__ import annotations
@@ -23,7 +23,8 @@ class Geometria:
     grubosc_scian: float
     obwod_zewn: float                 # bez ścian wspólnych z sąsiadem
     pole_wewn: float                  # rzut jednej kondygnacji w świetle ścian
-    obwod_wewn_eksponowany: float     # obwód podłogi do gruntu (ISO 13370)
+    obwod_wewn_eksponowany: float     # obwód w świetle ścian (ściany piwnicy w gruncie)
+    pole_podlogi: float = 0.0         # podłoga na gruncie w osiach ścian (jak w Purmo)
     sciany_brutto: float = 0.0        # ściany zewnętrzne z oknami i drzwiami
     sciany_sasiad: float = 0.0
     dach_skos: float = 0.0
@@ -70,6 +71,48 @@ def _pole_wg_9836(dl: float, szer: float, h_kol: float, h_sufitu: float, tg: flo
     return p22 + 0.5 * (p14 - p22)
 
 
+def jak_w_purmo(cfg: dict) -> bool:
+    return cfg["geometria"].get("metoda") == "purmo"
+
+
+def _bryla_purmo(geo: Geometria, d: Dane, g: dict, l_wsp: float) -> None:
+    """Ściany, dach, podłoga i kubatura tak, jak liczy je Purmo z rysunku projektanta.
+
+    Rysunek jest w osiach ścian. Purmo liczy straty po wymiarach zewnętrznych, więc samo dodaje pół grubości ściany
+    dookoła dachu, pół grubości podłogi na dole i pół grubości dachu na górze; podłogę na gruncie bierze w świetle.
+    """
+    dl, sz, t = geo.dlugosc, geo.szerokosc, geo.grubosc_scian
+    pole = d.get("pole_zabudowy") if str(d.get("obrys", "")).startswith("Inny") else dl * sz
+    obwod = 2 * (dl + sz)
+    n = 1 + int(d.get("liczba_pieter", 0) or 0) + (1 if d.get("poddasze_uzytkowe") == "Tak" else 0)
+    h = g["wysokosc_kondygnacji"] * n - 0.05                      # ostatnia kondygnacja jest rysowana o 5 cm niższa
+    d_podl = d.get("podloga_grubosc_calk")
+    if d_podl is None:
+        d_podl = sum(d.get(k) or 0 for k in ("podloga_wylewka", "podloga_izolacja_grubosc", "podloga_chudy_beton"))
+    d_dach = d.get("dach_grubosc_calk")
+    if d_dach is None:
+        izol = "dach_izolacja_grubosc" if d.get("poddasze_uzytkowe") == "Tak" else "strop_izolacja_grubosc"
+        d_dach = g["grubosc_pokrycia_dachu"] + (d.get(izol) or 0)
+    wys = h + (d_podl + d_dach) / 200
+    calosc = obwod * wys + 4 * t * h
+    geo.sciany_sasiad += l_wsp * wys
+    geo.sciany_brutto += calosc - l_wsp * wys
+    gora = pole + obwod * t / 2
+    if d.get("poddasze_uzytkowe") == "Tak":
+        geo.dach_skos = gora
+    elif d.get("dach_rodzaj") == "Płaski":
+        geo.stropodach = gora
+    else:
+        geo.strop_strych = gora
+    geo.wysokosc += h
+    for i in range(n):
+        nazwa = "Parter" if i == 0 else "Poddasze" if i == n - 1 and d.get("poddasze_uzytkowe") == "Tak" else f"Piętro {i}"
+        kub = geo.pole_podlogi * g["wysokosc_pomieszczen"]
+        geo.kondygnacje.append((nazwa, geo.pole_podlogi, kub))
+        geo.pow_ogrzewana += geo.pole_podlogi
+        geo.kubatura += kub
+
+
 def oblicz_geometrie(d: Dane, cfg: dict) -> Geometria:
     g = cfg["geometria"]
     d_st = g["grubosc_stropu"]
@@ -103,6 +146,8 @@ def oblicz_geometrie(d: Dane, cfg: dict) -> Geometria:
         obwod_zewn=2 * (dl + sz) - l_wsp,
         pole_wewn=dl_w * sz_w,
         obwod_wewn_eksponowany=2 * (dl_w + sz_w) - l_wsp,
+        pole_podlogi=((d.get("pole_zabudowy") if str(d.get("obrys", "")).startswith("Inny") else dl * sz)
+                      - (dl + sz) * t),
         notatki=notatki,
     )
 
@@ -121,7 +166,7 @@ def oblicz_geometrie(d: Dane, cfg: dict) -> Geometria:
         nad = g["piwnica_nad_terenem"]
         z = max(0.0, h_p + d_st - nad)
         geo.piwnica_z = z
-        geo.piwnica_podloga = geo.pole_wewn
+        geo.piwnica_podloga = geo.pole_podlogi
         geo.piwnica_sciany_grunt = geo.obwod_wewn_eksponowany * z
         geo.piwnica_sciany_nad_terenem = geo.obwod_zewn * (h_p + d_st - z)
         geo.sciany_sasiad += l_wsp * (h_p + d_st)
@@ -134,7 +179,11 @@ def oblicz_geometrie(d: Dane, cfg: dict) -> Geometria:
     elif piwnica == "Nieogrzewana":
         geo.strop_piwnica = geo.pole_wewn
     else:
-        geo.podloga_grunt = geo.pole_wewn
+        geo.podloga_grunt = geo.pole_podlogi
+
+    if jak_w_purmo(cfg):
+        _bryla_purmo(geo, d, g, l_wsp)
+        return geo
 
     # --- parter i piętra ---
     kondygnacja("Parter", d.get("h_parter"))

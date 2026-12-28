@@ -52,20 +52,20 @@ Rsi_poziomy  = 0.13   # ściany
 Rsi_w_gore   = 0.10   # stropy pod strychem, dachy
 Rsi_w_dol    = 0.17   # podłogi, stropy nad piwnicą
 Rse          = 0.04   # przegroda bezpośrednio do powietrza zewnętrznego
-Rse_strych   = 0.10   # strop pod nieogrzewanym strychem (= Rsi w górę)
+Rse_strych   = 0.04   # [PURMO] górna przegroda liczona do powietrza zewnętrznego
 Rse_piwnica  = 0.17   # strop nad nieogrzewaną piwnicą (= Rsi w dół)
-Rse_went     = 0.10   # dach z wentylowaną szczeliną pod pokryciem
+Rse_went     = 0.04   # [PURMO] jak wyżej
 R_tynki      = 0.03   # [SZACUNEK] tynk wewn. + zewn. ok. 2 × 1,5 cm
-R_wykonczenie_dachu = 0.05  # [SZACUNEK] płyta g-k 12,5 mm (λ 0,25)
+R_wykonczenie_dachu = 0.0   # [PURMO] projektanci nie wpisują płyty g-k
 
 
 # -----------------------------------------------------------------------------
 # Parametry pomocnicze
 # -----------------------------------------------------------------------------
 [parametry]
-udzial_drewna  = 0.10  # [SZACUNEK] udział krokwi/belek w izolacji między nimi (ok. 8×16 cm co 80–90 cm)
+udzial_drewna  = 0.0   # [PURMO] projektanci wpisują samą izolację, bez krokwi (realnie krokwie to ok. 10%)
 lambda_drewna  = 0.13  # [PEWNE] drewno iglaste w poprzek włókien, PN-EN ISO 10456
-lambda_beton   = 1.70  # [PEWNE] beton zwykły (wylewka, chudy beton), PN-EN ISO 10456
+lambda_beton   = 1.40  # [PURMO] podkład z betonu pod posadzkę
 dodatek_alu    = 0.30  # [SZACUNEK] dodatek do U okien aluminiowych względem PCV/drewna
 
 
@@ -88,8 +88,8 @@ uwagi = "[SZACUNEK]"
 
 [[materialy_konstrukcyjne]]
 nazwa = "Bloczki z betonu komórkowego"
-lambda = 0.25
-uwagi = "[SZACUNEK] odmiana 600, starsze bloczki; nowe 400–500: 0,12–0,18"
+lambda = 0.35
+uwagi = "[PURMO] BETON-BBK7 — mur z bloczków odmiany 700; nowe bloczki 400–500 mają 0,12–0,18"
 
 [[materialy_konstrukcyjne]]
 nazwa = "Bloczki silikatowe"
@@ -161,9 +161,9 @@ uwagi = "[PEWNE] typowa wartość deklarowana"
 
 [[materialy_izolacyjne]]
 nazwa = "Wełna mineralna"
-lambda = 0.040
+lambda = 0.042
 R_stale = 0
-uwagi = "[SZACUNEK] 0,033–0,045 zależnie od produktu i wieku"
+uwagi = "[PURMO] płyty z wełny mineralnej; 0,033–0,045 zależnie od produktu i wieku"
 
 [[materialy_izolacyjne]]
 nazwa = "Pianka PUR"
@@ -192,10 +192,10 @@ uwagi = "brak izolacji"
 # -----------------------------------------------------------------------------
 [[stropy]]
 nazwa = "Żelbetowy monolityczny"
-lambda = 2.30
+lambda = 1.70
 R_stale = 0
 drewniany = 0
-uwagi = "[PEWNE] żelbet λ 2,3"
+uwagi = "[PURMO] żelbet λ 1,7"
 
 [[stropy]]
 nazwa = "Gęstożebrowy"
@@ -214,32 +214,41 @@ uwagi = "[SZACUNEK] deski + podsufitka; izolacja między belkami"
 
 # -----------------------------------------------------------------------------
 # Warstwy z komputerowych audytów FlexiPower („Ustalenia montażowe pompy ciepła”): nazwa → λ [W/mK]
-# Źródło: PN-EN ISO 10456 / typowe wartości katalogowe [SZACUNEK]; „Żelbet” wg opisu w audycie (λ 1,70).
-# Warstwy pomijane: podsypka z piasku (to grunt), „Inne”. Warstwa „—” ≥ 5 cm w stropie/podłodze = izolacja.
+# λ z katalogu Purmo OZC 6.7 w takim doborze, jakiego używają projektanci [PURMO];
+# materiały, których tam nie było — PN-EN ISO 10456 / karty katalogowe [SZACUNEK].
+# Warstwa „—” ≥ 5 cm w stropie/podłodze = izolacja (do potwierdzenia).
 # -----------------------------------------------------------------------------
 [warstwy_audytu]
 "Styropian" = 0.040
-"Wełna mineralna" = 0.040
-"Wełna skalna" = 0.040
-"Wełna szklana" = 0.040        # PN-EN ISO 10456 / karty producentów: 0,033–0,045
-"Pianka PUR" = 0.030
-"Pianka PIR" = 0.023
+"Wełna mineralna" = 0.042
+"Wełna skalna" = 0.042
+"Wełna szklana" = 0.042
+"Pianka PUR" = 0.030           # [SZACUNEK]
+"Pianka PIR" = 0.023           # [SZACUNEK]
 "Tynk cementowo-wapienny" = 0.82
-"Tynk wapienny" = 0.70
-"Płyta gipsowo-kartonowa" = 0.25
+"Tynk wapienny" = 0.70         # [SZACUNEK]
+"Płyta gipsowo-kartonowa" = 0.23
 "Cegła dziurawka" = 0.62
 "Cegła pełna" = 0.77
 "Bloczek betonowy" = 1.30
 "Bloczek fundamentowy" = 1.30
-"Bloczki z betonu komórkowego" = 0.25
-"Pustak ceramiczny" = 0.30
-"Beton" = 1.70
+"Bloczki z betonu komórkowego" = 0.35
+"Pustak ceramiczny" = 0.30     # [SZACUNEK]
+"Beton" = 1.30
 "Żelbet (U = 1,70 W/(m·K))" = 1.70
-"Wylewka betonowa" = 1.70
-"Wylewka z betonu chudego" = 1.70
+"Wylewka betonowa" = 1.40
+"Wylewka z betonu chudego" = 1.05
 "Podłoga (terakota)" = 1.05
-"Drewno" = 0.16
-"Hydroizolacja" = 0.20
+"Podsypka z piasku" = 0.40     # projektanci wpisują piasek jako warstwę podłogi
+"Drewno" = 0.22
+"Hydroizolacja" = 0.18
+"Strop gęstożebrowy" = 1.00    # wg opisu w audycie: „U = 1 W/(m·K)”
+
+# „Bloczek betonowy” w ŚCIANIE mieszkalnej: w 14 z 16 projektów Purmo projektanci wpisali beton komórkowy
+# (BETON-BBK7, λ 0,35), w 2 beton (λ 1,3–1,4). Lity bloczek (λ 1,3) to materiał fundamentowy. W fundamencie zostaje λ 1,3.
+[warstwy_audytu_sciana]
+"Bloczek betonowy" = 0.35
+"Bloczek fundamentowy" = 0.35
 
 
 # -----------------------------------------------------------------------------
@@ -278,24 +287,33 @@ podloga_izolacja = "Styropian EPS"
 dach_izolacja = "Wełna mineralna"
 woda_gruntowa_plytko = "Nie"
 okna_dachowe = 0
-# [KALIBRACJA] Gdy audyt nie podaje izolacji stropu pod strychem / dachu. W 16 z 60 audytów Ślesina jej brakowało;
-# liczenie takiego stropu jako nieocieplonego dawało 10–15 kW strat przez sufit (zwykle audyt pominął ocieplenie).
+# Ocieplenie stropu pod strychem / dachu, gdy audyt go nie podaje. To tylko PODPOWIEDŹ: bez potwierdzenia przez
+# człowieka wynik jest „wstępny”, a program pokazuje widełki. Wartości = mediana tego, co projektanci wpisali w Purmo
+# w domach, w których audyt naprawdę nie podaje izolacji (5–15 cm).
 izolacja_stropu_brak = "Wełna mineralna"
-izolacja_stropu_brak_cm = 5.0
+izolacja_stropu_brak_lata = [0, 2006]     # od roku
+izolacja_stropu_brak_cm   = [10.0, 15.0]
+izolacja_stropu_widelki_cm = [5.0, 25.0]        # zakres do pokazania niepewności wyniku
 
 
 # -----------------------------------------------------------------------------
 # Parametry metody obliczeń — PN-EN 12831:2006 (+ NA), PN-EN ISO 13370
 # -----------------------------------------------------------------------------
 [norma]
-# [KALIBRACJA] Dodatek do U okien i drzwi WPISANEGO z audytu / ręcznie (wartości katalogowe Uw/Ud
-# nie obejmują strat na osadzeniu). Na 47 budynkach względem Audytora OZC i 63 względem starych raportów
-# zmniejsza odsetek za małych pomp z 24% do 17–21% przy tej samej zgodności doboru.
-dodatek_U_okna_drzwi = 0.3   # [W/m²K]
+# Zasada od wersji 0.7: ŻADNYCH dodatków „strojonych” do cudzych wyników. Wzory i dane są takie jak w Purmo OZC,
+# a zgodność pilnuje test na prawdziwych projektach (testy/test_zgodnosc_purmo.py).
+# Kalkulatora nie wolno stroić do końcowych kW z cudzych raportów — tylko do danych wejściowych i wzorów.
 
-# Mostki cieplne — metoda uproszczona U_kc = U_k + ΔU_tb.
-# Stosowane do wszystkich przegród poza gruntem i ścianami do sąsiada.
-delta_U_tb = 0.05            # [DO WERYFIKACJI] wartość z NA nieustalona; typowo 0,02–0,15
+# Mostki cieplne — metoda uproszczona U_kc = U_k + ΔU_tb (przegrody poza gruntem i ścianami do sąsiada).
+# 0 = jak w projektach Purmo firmy (przegrody liczone jako A·U). Norma dopuszcza dodatek 0,05–0,15.
+delta_U_tb = 0.0
+
+# Okna i drzwi: standard firmy z szablonu Purmo (97% okien i drzwi w sprawdzonych projektach). Audyt podaje
+# Uw samego okna (0,9–1,1); 1,6 to wartość z zapasem na montaż i wiek. Gdy audyt podaje gorsze okna, liczą się gorsze.
+# Wartość wpisana ręcznie przez człowieka ma zawsze pierwszeństwo.
+okna_standard_purmo = true
+U_okna_purmo = 1.6
+U_drzwi_purmo = 1.5
 
 # Grunt (PN-EN 12831 p. 7.1.3, załącznik D)
 fg1 = 1.45                   # [PEWNE] wpływ rocznych wahań temperatury zewnętrznej
@@ -306,11 +324,7 @@ lambda_grunt = 2.0           # [PEWNE] PN-EN ISO 13370: grunt nieznany (glina/i�
 # odczytu z tablic D.x normy 12831 — tablice są z tych wzorów wyprowadzone.   [DO WERYFIKACJI]
 
 # Wentylacja (PN-EN 12831 p. 7.2, załącznik D)
-n_min = 0.6                  # [KALIBRACJA] krotność wymian [1/h] dla całego budynku. Wzorce: KAN OZC 7.0
-                             # (91 budynków, Szczerców) mediana 0,71 1/h; Audytor/Purmo OZC (55, Strzałkowo) 0,54.
-                             # Pełna ścieżka programu (import audytu → obliczenie), 39 budynków vs Audytor −18 °C
-                             # i 48 vs dotychczasowe raporty: przy 0,6 dobór pompy ±1 model w 85% / 90%
-                             # (przy 0,7: 79% / 85%; przy 0,5: 85% / 90%, ale więcej za małych pomp).
+n_min = 0.5                  # [PEWNE] PN-EN 12831 tabl. D.5: pokój mieszkalny 0,5 1/h; tak samo w Purmo
 wsp_infiltracji_budynek = 0.5  # [DO WERYFIKACJI] na poziomie budynku infiltracja liczona z połową sumy pomieszczeń
 epsilon_do_10m = 1.0         # [PEWNE] współczynnik wysokości ε dla budynku do 10 m
 epsilon_10_30m = 1.2         # [PEWNE]
@@ -330,7 +344,7 @@ f_RH = 0.0                   # [W/m²]
 "Dobre" = 0.02
 
 [norma.b_u]                  # [DO WERYFIKACJI] współczynnik redukcji temperatury b_u dla przestrzeni nieogrzewanych
-strych = 0.9                 # PN-EN 12831 tabl. D.?: poddasze, dach nieizolowany 0,9; izolowany 0,7
+strych = 1.0                 # [PURMO] projektanci liczą górną przegrodę do θe (norma dopuszcza 0,7–0,9)
 piwnica = 0.5                # piwnica bez okien 0,5; z oknami 0,8
 garaz = 0.8                  # pomieszczenie z kilkoma ścianami zewnętrznymi i bramą — szacunek
 
@@ -342,16 +356,26 @@ theta_sasiad = 15.0          # [DO WERYFIKACJI] temperatura w ogrzewanym budynku
 # Geometria — przyjęcia upraszczające
 # -----------------------------------------------------------------------------
 [geometria]
+# "purmo" — bryła dokładnie taka, jaką projektanci rysują w Purmo OZC (pilnuje tego testy/test_zgodnosc_purmo.py):
+#           szerokości ścian z audytu = osie ścian, każda ogrzewana kondygnacja (także poddasze) ma tę samą wysokość,
+#           dach = rzut + obwód·t/2, podłoga = rzut − obwód·t/2, ściany + pół grubości podłogi i dachu.
+# "szczegolowa" — skosy, ścianka kolankowa i wysokości z protokołu.
+metoda = "purmo"
+wysokosc_kondygnacji = 2.5     # [PURMO] szablon wzor.ozd: Strzałkowo, Łowicz 2,5 m; Zagórów 3,0 m
+grubosc_pokrycia_dachu = 10.0  # [PURMO] cm; pokrycie w szablonie projektantów (blacha/dachówka „10 cm”)
 grubosc_stropu = 0.30        # [SZACUNEK] strop międzykondygnacyjny z warstwami [m]
 grubosc_sciany_domyslna = 0.45  # [SZACUNEK] gdy brak danych o ścianie [m]
 piwnica_nad_terenem = 0.5    # [SZACUNEK] wysokość ściany piwnicy ponad terenem [m]
 rozbieznosc_powierzchni = 0.20  # notatka, gdy pow. z obrysu różni się od deklarowanej o więcej
 rozbieznosc_ostrzezenie = 0.50  # ostrzeżenie (rażący błąd wymiarów/kondygnacji); mniejsze różnice zwykle =
                                 # nieogrzewana część bryły, a wentylacja i tak liczona jest z pow. deklarowanej
-# [KALIBRACJA] Kubatura do wentylacji z powierzchni ogrzewanej z audytu (wysokość z geometrii).
-# Wymiary ścian elewacyjnych obejmują często garaż, ganek, poddasze nieużytkowe — kubatura z nich zawyżała
-# wentylację 2–3×. Na 63 audytach Ślesina: dobór pompy różny o ≥2 rozmiary w 6% adresów (bez tego: 29%).
+# Kubatura do wentylacji = powierzchnia ogrzewana z audytu × wysokość pomieszczeń. Wymiary elewacji obejmują często
+# garaż, ganek i poddasze nieużytkowe, więc kubatura z obrysu byłaby zawyżona.
 kubatura_z_deklaracji = true
+wysokosc_pomieszczen = 2.6     # [PURMO] gdy audyt nie podaje wysokości w świetle (tak liczą projektanci)
+# Suma pól ścian elewacyjnych służy tylko do kontroli wymiarów z obrysu (duża różnica = ostrzeżenie).
+elewacje_zakres = [0.5, 2.0]
+szczyt_ogrzewany_udzial = 0.5  # [SZACUNEK] część trójkąta ściany szczytowej przy poddaszu użytkowym (do sufitu)
 
 
 # -----------------------------------------------------------------------------

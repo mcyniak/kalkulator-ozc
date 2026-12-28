@@ -7,7 +7,8 @@ from ozc.dane import Dane
 from ozc.geometria import oblicz_geometrie
 from ozc.konfiguracja import wczytaj_konfiguracje
 
-CFG = wczytaj_konfiguracje()
+PURMO = wczytaj_konfiguracje()
+CFG = {**PURMO, "geometria": {**PURMO["geometria"], "metoda": "szczegolowa"}}  # skosy i wysokości z protokołu
 D_ST = CFG["geometria"]["grubosc_stropu"]
 
 
@@ -25,7 +26,7 @@ def test_parterowy_z_dachem_plaskim():
     assert g.grubosc_scian == pytest.approx(t)
     assert g.sciany_brutto == pytest.approx(36 * (2.5 + D_ST))
     assert g.stropodach == pytest.approx(80)
-    assert g.podloga_grunt == pytest.approx((10 - 2 * t) * (8 - 2 * t))
+    assert g.podloga_grunt == pytest.approx(80 - 36 * t / 2)  # rzut w osiach − pół ściany dookoła, jak w Purmo
     assert g.kubatura == pytest.approx((10 - 2 * t) * (8 - 2 * t) * 2.5)
     assert g.obwod_wewn_eksponowany == pytest.approx(2 * (10 - 2 * t + 8 - 2 * t))
 
@@ -80,3 +81,21 @@ def test_powierzchnia_poddasza_wg_9836():
     l = 10 - 2 * 0.33
     oczekiwane = l * (w - 2.4) + 0.5 * l * ((w - 0.8) - (w - 2.4))
     assert g.kondygnacje[-1][1] == pytest.approx(oczekiwane)
+
+
+# --- bryła jak w Purmo -----------------------------------------------------------------------
+
+def test_bryla_purmo_dwie_kondygnacje():
+    """Dom z projektu Purmo: rysunek 10 × 11 m, ściana 38 cm, podłoga 45 cm, dach 40 cm → pola z pliku .ozr."""
+    g = oblicz_geometrie(dane(dl_budynku=11.0, szer_budynku=10.0, sciana_grubosc=35.0, liczba_pieter=1,
+                              podloga_grubosc_calk=45.0, dach_grubosc_calk=40.0), PURMO)
+    assert g.stropodach == pytest.approx(117.98, abs=0.01)
+    assert g.podloga_grunt == pytest.approx(102.02, abs=0.01)
+    assert g.sciany_brutto == pytest.approx(233.2, abs=0.3)
+
+
+def test_ogrzewane_poddasze_to_pelna_kondygnacja():
+    pietro = oblicz_geometrie(dane(liczba_pieter=1, dach_grubosc_calk=30.0), PURMO)
+    poddasze = oblicz_geometrie(dane(poddasze_uzytkowe="Tak", dach_grubosc_calk=30.0), PURMO)
+    assert poddasze.sciany_brutto == pytest.approx(pietro.sciany_brutto)
+    assert poddasze.dach_skos == pytest.approx(pietro.stropodach) and poddasze.strop_strych == 0

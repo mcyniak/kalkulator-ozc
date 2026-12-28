@@ -15,6 +15,11 @@ adresy/
 przyklady/*.xlsx
 !assets/*.png
 
+# Dane z prawdziwych projektów Purmo — repozytorium jest publiczne, więc tylko lokalnie
+testy/dane/purmo_*
+*.ozd
+*.ozr
+
 # Sekrety
 .env
 *.key

@@ -25,9 +25,19 @@ Skany i zdjęcia protokołów odręcznych czyta AI, co wymaga klucza API Anthrop
    wynik niezgodny ze zużyciem paliwa) wskazują audyty, w których zwykle jest błąd danych.
 3. Wpisz lub popraw wartości i kliknij **„Zatwierdź i zapisz raport”** — program liczy OZC, tworzy raport
    w Wordzie i PDF (`OZC_<adres>_<data>_<godzina>`, układ FlexiPower Group; PDF tworzy zainstalowany Word)
-   i przechodzi do następnego audytu. „Zapisz wszystkie gotowe” zapisuje naraz audyty bez braków i ostrzeżeń.
+   i przechodzi do następnego audytu. „Zapisz gotowe” zapisuje naraz audyty bez braków i ostrzeżeń.
 4. **Lista adresów** — Adres | OZC [kW] | Word | PDF; eksport do Excela z linkami do raportów.
    W **Ustawieniach** można wskazać dodatkowy folder na raporty (np. na Dysku współdzielonym).
+
+## Zgodność z Purmo i kontrola projektów
+- Bryła domu powstaje tak, jak rysują ją projektanci w Purmo/Audytor OZC 6.7 (`[geometria] metoda = "purmo"`).
+  Te same dane dają ten sam wynik: 44 domy przez cały program, średnia różnica 0,2%, 41 z 44 w ±1%
+  (`testy/test_zgodnosc_purmo.py`; dane wzorcowe `testy/dane/purmo_*` są tylko lokalnie, bez nich te testy się pomijają). Kalkulator nie ma „strojonych” dodatków.
+- Wysokość kondygnacji z szablonu (2,5 m Strzałkowo/Łowicz, 3,0 m Zagórów) ustawia się w **Ustawieniach**.
+- Zakładka **Kontrola Purmo**: wrzuć `.ozr` (albo raport PDF) — program pokaże złą temperaturę w domu, „straty” między
+  piętrami, pomyloną temperaturę zewnętrzną i poda wynik przy 20 °C.
+- Gdy audyt nie podaje ocieplenia dachu, program pokazuje widełki i nie zapisze raportu, dopóki ktoś nie wpisze
+  grubości albo świadomie nie przyjmie typowej. Ściana bez podanego muru też zatrzymuje obliczenia.
 
 ## Pliki
 - `konfiguracja.toml` — wszystkie wartości normowe, biblioteka przegród, założenia domyślne (ze źródłami).

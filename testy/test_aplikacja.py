@@ -15,7 +15,7 @@ def aplikacja(tmp_path, monkeypatch):
     return at
 
 
-@pytest.mark.parametrize("strona", ["Audyty", "Lista adresów", "Ustawienia"])
+@pytest.mark.parametrize("strona", ["Audyty", "Lista adresów", "Kontrola Purmo", "Ustawienia"])
 def test_strony_bez_bledow(aplikacja, strona):
     aplikacja.sidebar.radio[0].set_value(strona).run()
     assert not aplikacja.exception
@@ -50,7 +50,13 @@ def test_zatwierdz_zapisuje_i_przechodzi_do_nastepnego(tmp_path, monkeypatch):
     at = AppTest.from_file(str(KATALOG_PROJEKTU / "app.py"), default_timeout=60)
     at.session_state["audyty"] = [audyt(1), audyt(2)]
     at.run()
-    next(b for b in at.button if b.label.startswith("✅ Zatwierdź")).click().run()
+    # audyt nie podaje ocieplenia stropu → widełki zamiast wyniku i brak zapisu bez decyzji człowieka
+    assert any("Wynik wstępny" in m.label and "–" in m.value for m in at.metric)
+    next(b for b in at.button if b.label.startswith("Zatwierdź")).click().run()
+    assert not at.exception and not at.session_state["audyty"][0]["zapisano"]
+    assert any("grubość ocieplenia" in e.value for e in at.error)
+    next(c for c in at.checkbox if "Nie da się ustalić" in c.label).check().run()
+    next(b for b in at.button if b.label.startswith("Zatwierdź")).click().run()
     assert not at.exception
     audyty = at.session_state["audyty"]
     assert audyty[0]["zapisano"] and not audyty[1]["zapisano"]

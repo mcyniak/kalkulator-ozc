@@ -27,7 +27,7 @@ MODEL_DOKLADNY = "claude-opus-5-5"  # na żądanie, dla trudnych skanów: ok. 0,
 MODEL_STRON = MODEL                 # wskazanie stron z danymi budynku
 MIN_STRON_DO_WYBORU = 3
 ZRODLA_AI = ["protokół", "protokół – odczyt niepewny", "AI – do sprawdzenia"]
-POMIJANE = {"t_int"}  # wartość normowa, nie z protokołu
+POMIJANE = {"t_int", "sciany_pow_elewacji"}  # wartość normowa / tylko z audytu komputerowego, nie z protokołu
 TYPY_PLIKOW = {
     ".pdf": ("document", "application/pdf"),
     ".jpg": ("image", "image/jpeg"),

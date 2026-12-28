@@ -73,7 +73,7 @@ def test_strop_bez_podanej_izolacji_dostaje_jawne_zalozenie():
     from ozc.obliczenia import zalozenia_kluczowe
     d = prosty_budynek(dach_rodzaj="Skośny dwuspadowy", strop_U_reczne=None, strop_konstrukcja="Żelbetowy monolityczny",
                        strop_grubosc=10.0)
-    assert zalozenia_kluczowe(d) == {"strop_izolacja_grubosc": 5.0}
+    assert zalozenia_kluczowe(d) == {"strop_izolacja_grubosc": 10.0}  # bez roku budowy
     w = oblicz(d)
     assert any("Grubość izolacji" in z and "założenie domyślne" in z for z in w.zalozenia)
     assert w.U["strop"] < 1.0  # 10 cm żelbetu + 5 cm wełny, nie goły strop

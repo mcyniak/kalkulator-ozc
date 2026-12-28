@@ -18,25 +18,25 @@ def test_sciana_bez_izolacji_i_z_pustka():
 
 
 def test_podloga():
-    # 1 / (0,17 + 0,04 + 0,15/1,7 + 0,10/0,040)
-    assert przegrody.u_podlogi(10, "Styropian EPS", 10, 5) == pytest.approx(1 / (0.21 + 0.15 / 1.7 + 2.5))
+    # 1 / (0,17 + 0,04 + 0,15/1,4 + 0,10/0,040)
+    assert przegrody.u_podlogi(10, "Styropian EPS", 10, 5) == pytest.approx(1 / (0.21 + 0.15 / 1.4 + 2.5))
 
 
 def test_strop_drewniany_z_welna_miedzy_belkami():
-    lam_eq = 0.9 * 0.040 + 0.1 * 0.13  # 0,049
-    oczekiwane = 1 / (0.10 + 0.10 + 0.10 + 0.25 / lam_eq)
+    lam_eq = 0.042  # sama izolacja, bez belek — jak wpisują projektanci
+    oczekiwane = 1 / (0.10 + 0.04 + 0.10 + 0.25 / lam_eq)
     assert przegrody.u_stropu_pod_strychem("Drewniany", 5, "Wełna mineralna", 25) == pytest.approx(oczekiwane)
-    assert oczekiwane == pytest.approx(0.185, abs=0.001)
+    assert oczekiwane == pytest.approx(0.161, abs=0.002)
 
 
 def test_strop_zelbetowy_bez_wplywu_drewna():
-    oczekiwane = 1 / (0.10 + 0.10 + 0.14 / 2.3 + 0.05 / 0.040)
+    oczekiwane = 1 / (0.10 + 0.04 + 0.14 / 1.7 + 0.05 / 0.040)
     assert przegrody.u_stropu_pod_strychem("Żelbetowy monolityczny", 14, "Styropian EPS", 5) == pytest.approx(oczekiwane)
 
 
 def test_dach():
-    lam_eq = 0.9 * 0.040 + 0.1 * 0.13
-    assert przegrody.u_dachu("Wełna mineralna", 25) == pytest.approx(1 / (0.10 + 0.10 + 0.05 + 0.25 / lam_eq))
+    lam_eq = 0.042
+    assert przegrody.u_dachu("Wełna mineralna", 25) == pytest.approx(1 / (0.10 + 0.04 + 0.25 / lam_eq))
 
 
 @pytest.mark.parametrize("typ, rok, material, U", [

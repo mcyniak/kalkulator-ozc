@@ -1,5 +1,5 @@
 ﻿anthropic
-streamlit
+streamlit==1.66.1
 openpyxl
 python-docx
 matplotlib

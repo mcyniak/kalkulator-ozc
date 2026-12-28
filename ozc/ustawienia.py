@@ -30,3 +30,13 @@ def folder_raportow() -> Path | None:
     """Dodatkowy folder, do którego kopiowane są raporty OZC (np. na Dysku współdzielonym)."""
     sciezka = wczytaj().get("folder_raportow")
     return Path(sciezka) if sciezka else None
+
+
+def zastosuj() -> None:
+    """Przenosi ustawienia zgodności z szablonem Purmo do konfiguracji używanej w obliczeniach."""
+    from .konfiguracja import wczytaj_konfiguracje
+    dane, cfg = wczytaj(), wczytaj_konfiguracje()
+    if isinstance(dane.get("wysokosc_kondygnacji"), (int, float)):
+        cfg["geometria"]["wysokosc_kondygnacji"] = float(dane["wysokosc_kondygnacji"])
+    if dane.get("okna_z_audytu"):
+        cfg["norma"]["okna_standard_purmo"] = False

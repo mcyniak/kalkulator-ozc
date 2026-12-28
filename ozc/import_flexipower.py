@@ -20,7 +20,8 @@ ZRODLO_WPROST = "protokół"
 ZRODLO_WYLICZONE = "wyliczone z audytu"      # szacunek — do potwierdzenia przez człowieka
 ZRODLO_PRZELICZONE = "przeliczone z audytu"  # jednoznacznie przeliczone (np. U z warstw) — bez potwierdzania
 IZOLACJE = {"Styropian", "Wełna mineralna", "Wełna skalna", "Wełna szklana", "Pianka PUR", "Pianka PIR"}
-POMIJANE = {"Podsypka z piasku", "Inne"}
+POMIJANE = {"Inne"}
+MIN_SCIANA_CM = 10  # cieńsza ściana = audyt nie podał muru (sam tynk/ocieplenie)
 NIEZNANA = "—"
 WYS_KONDYGNACJI = 2.8  # [m] na kondygnację z biegiem stropu — do wyliczania liczby kondygnacji z wysokości ścian
 
@@ -70,7 +71,14 @@ def oczysc(t: str) -> str:
     t = t.replace("\r", "")
     t = re.sub(r"\n(?:FLEXIPOWER GROUP|DOKUMENTACJA POWYKONAWCZA)(?=\n)", "", t)
     t = re.sub(r"grubość (\d+(?:[.,]\d+)?) ?\n?cm", r"grubość \1 cm", t)
-    return re.sub(r",\s*\n(izolacja)", r", \1", t)
+    t = re.sub(r",\s*\n(izolacja)", r", \1", t)
+    # nazwa materiału złamana na dwa wiersze („Strop gęstożebrowy (teriva/akermann) (U␤= 1 W/(m·K)) — grubość 24 cm”)
+    return re.sub(r"(Warstwa \d+: (?:(?!— grubość)[^\n])*)\n(?!\s*Warstwa)((?:(?!— grubość)[^\n:])*— grubość)", r"\1 \2", t)
+
+
+def _nazwa_materialu(m: str) -> str:
+    m = re.sub(r"\s+", " ", m).strip()
+    return "Strop gęstożebrowy" if m.startswith("Strop gęstożebrowy") else m
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +99,7 @@ def _zakres_u(t: str) -> tuple[float, float] | None:
 
 
 def _warstwy(blok: str) -> list[tuple[str, float]]:
-    return [(m.group(1).strip(), float(m.group(2).replace(",", ".")))
+    return [(_nazwa_materialu(m.group(1)), float(m.group(2).replace(",", ".")))
             for m in re.finditer(r"Warstwa \d+: (.+?) — grubość (\d+(?:[.,]\d+)?) cm", blok)]
 
 
@@ -103,9 +111,11 @@ def parsuj_tekst(t: str) -> dict:
 
     r = {k: pole(e) for k, e in (
         ("adres", "Adres"), ("gmina", "Gmina"), ("wlasciciel", "Właściciel"), ("masywnosc", "Masywność konstrukcji"),
-        ("szczelnosc", "Stopień szczelności obudowy"), ("wentylacja", "Typ wentylacji"))}
+        ("szczelnosc", "Stopień szczelności obudowy"), ("wentylacja", "Typ wentylacji"),
+        ("poddasze", "Poddasze ogrzewane"), ("dach_ocieplony", "Dach ocieplony"), ("dach_typ", "Typ dachu"))}
     for k, e in (("osoby", "Liczba mieszkańców"), ("pow", "Powierzchnia ogrzewana"), ("rok", "Rok budowy"),
-                 ("kondygnacje", "Liczba kondygnacji ogrzewanych")):
+                 ("kondygnacje", "Liczba kondygnacji ogrzewanych"), ("dach_izolacja", "Grubość izolacji dachu"),
+                 ("dach_kat", "Kąt dachu")):
         r[k] = _liczba(pole(e))
 
     przegrody = {}
@@ -125,15 +135,34 @@ def parsuj_tekst(t: str) -> dict:
                                 ("bok", r"wysokość boku: ([\d.,]+)")):
                 mm = re.search(wzor, blok)
                 e[klucz] = float(mm.group(1).replace(",", ".")) if mm else None
-            e["okna"] = [{"pow": float(a.replace(",", ".")), "U": _zakres_u(u)}
-                         for a, u in re.findall(r"Okno \d+: powierzchnia: ([\d.,]+), izolacja: ([^\n]*)", blok)]
-            # okna opisane bez powierzchni — znamy tylko U
-            e["okna_bez_pow"] = [_zakres_u(u) for u in re.findall(r"Okno \d+: izolacja: ([^\n]*)", blok)]
-            e["drzwi"] = [{"typ": typ, "pow": float(a.replace(",", ".")), "U": _zakres_u(u)}
-                          for typ, a, u in re.findall(r"Drzwi \d+: typ: (\S+), powierzchnia: ([\d.,]+), izolacja: ([^\n]*)", blok)]
+            # „izolacja” (Uw/Ud) bywa pusta — takie okno też ma powierzchnię i musi się liczyć
+            e["okna"], e["okna_bez_pow"], e["drzwi"] = [], [], []
+            for rodzaj, opis in re.findall(r"^\s*(Okno|Drzwi) \d+:([^\n]*)$", blok, flags=re.M):
+                pow_ = _liczba((re.search(r"powierzchnia: ([\d.,]+)", opis) or [None, None])[1])
+                u = _zakres_u((re.search(r"izolacja: (.*)", opis) or [None, None])[1])
+                if rodzaj == "Drzwi":
+                    typ = (re.search(r"typ: ([^\s,]+)", opis) or [None, "nieznane"])[1]
+                    e["drzwi"].append({"typ": typ, "pow": pow_, "U": u})
+                elif pow_:
+                    e["okna"].append({"pow": pow_, "U": u})
+                else:
+                    e["okna_bez_pow"].append(u)
             elewacje.append(e)
     r["elewacje"] = elewacje
     return r
+
+
+NADMIAR_POWIERZCHNI = 1.25  # o tyle pow. ogrzewana musi przekraczać rzut parteru, by uznać, że jest druga kondygnacja
+
+
+def _parter_za_maly(r: dict, grubosc_cm: float) -> bool:
+    """Audyt podaje 1 kondygnację, a powierzchnia ogrzewana nie mieści się na parterze → ogrzewane jest też poddasze."""
+    el = r["elewacje"]
+    if r.get("kondygnacje") != 1 or not r["pow"] or not any(e["szer"] or e["podstawa"] for e in el):
+        return False
+    dl, sz, _ = _wymiary_rzutu(el)
+    t = 2 * grubosc_cm / 100
+    return bool(sz) and r["pow"] > NADMIAR_POWIERZCHNI * (dl - t) * (sz - t)
 
 
 # ---------------------------------------------------------------------------
@@ -185,11 +214,28 @@ def _okna_w_kategorie(powierzchnie: list[float]) -> dict:
     return wynik
 
 
+def _pola_elewacji(el: list[dict]) -> tuple[float, float]:
+    """(suma części prostokątnych, suma trójkątów szczytu) ścian elewacyjnych [m²]."""
+    prost = troj = 0.0
+    for e in el:
+        if e["ksztalt"] == "prostokąt":
+            prost += (e["szer"] or 0) * (e["wys"] or 0)
+        else:
+            b, h, s = e["podstawa"] or 0, e["bok"] or 0, e["szczyt"] or 0
+            prost += b * h
+            troj += 0.5 * b * max(0.0, s - h)
+    return prost, troj
+
+
 def _wymiary_rzutu(el: list[dict]) -> tuple[float, float | None, bool]:
     """(długość, szerokość, czy szerokość pewna). Szerokość = podstawa ściany szczytowej albo druga największa
     szerokość ≥ 40% długości — krótkie odcinki (ganek, wykusz, garaż) nie są brane za bok budynku."""
-    szer = [e["szer"] or e["podstawa"] for e in el if (e["szer"] or e["podstawa"])]
-    dl = max(szer)
+    szer = sorted((e["szer"] or e["podstawa"] for e in el if (e["szer"] or e["podstawa"])), reverse=True)
+    dl = szer[0]
+    if len(szer) == 4:  # cztery ściany = dwie pary; dłuższa z krótszej pary to drugi bok (kwadrat: wszystkie równe)
+        return dl, szer[2], szer[0] == szer[1] and szer[2] == szer[3]
+    if len(szer) == 3 and len(set(szer)) <= 2:
+        return dl, szer[2] if szer[0] == szer[1] else szer[1], True
     szczyty = [e["podstawa"] for e in el if e["ksztalt"] == "prostokąt_trójkąt" and e["podstawa"]]
     if szczyty and max(szczyty) < dl:
         return dl, max(szczyty), True
@@ -202,6 +248,7 @@ def _wymiary_rzutu(el: list[dict]) -> tuple[float, float | None, bool]:
 def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
     cfg = wczytaj_konfiguracje()
     lam = cfg["warstwy_audytu"]
+    lam_sciana = {**lam, **cfg["warstwy_audytu_sciana"]}
     d = Dane()
     pytania: list[Pytanie] = []
     szacowane: set[str] = set()  # pola wyliczone z założeniem — zostają „do potwierdzenia”
@@ -223,7 +270,8 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
     def pytaj(tekst, klucze, szukaj=None):
         pytania.append(Pytanie(tekst, klucze, znajdz(szukaj)))
 
-    def u_przegrody(klucz, warstwy, rsi, rse, nieznana_jako_izolacja, opis_przegrody, szukaj, uwaga_prefiks="U z warstw"):
+    def u_przegrody(klucz, warstwy, rsi, rse, nieznana_jako_izolacja, opis_przegrody, szukaj, uwaga_prefiks="U z warstw",
+                    lam=lam):
         """Ustawia U z warstw; nieznane lub założone warstwy → pytanie i pole do potwierdzenia."""
         u, nieznane, zalozone = _u_z_warstw(warstwy, rsi, rse, lam, nieznana_jako_izolacja)
         if not u:
@@ -240,8 +288,11 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
     ustaw("adres", r["adres"], szukaj="Adres:")
     ustaw("gmina", r["gmina"], szukaj="Gmina:")
     ustaw("wlasciciel", r["wlasciciel"], szukaj="Właściciel:")
-    ustaw("liczba_osob", int(r["osoby"]) if r["osoby"] else None, szukaj="Liczba mieszkańców")
+    ustaw("liczba_osob", int(r["osoby"]) if r["osoby"] and 1 <= r["osoby"] <= 20 else None, szukaj="Liczba mieszkańców")
     ustaw("pow_ogrz_dekl", r["pow"], szukaj="Powierzchnia ogrzewana")
+    if r["rok"] and not 1800 <= r["rok"] <= 2100:
+        pytaj(f"Rok budowy „{r['rok']:g}” to błąd w audycie — wpisz właściwy.", ["rok_budowy"], "Rok budowy")
+        r = {**r, "rok": None}
     ustaw("rok_budowy", int(r["rok"]) if r["rok"] else None, szukaj="Rok budowy")
     szcz = (r["szczelnosc"] or "").split(" ")[0]
     ustaw("szczelnosc", szcz if szcz in ("Niski", "Średni", "Wysoki") else None, szukaj="Stopień szczelności")
@@ -259,56 +310,84 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
 
     # --- przegrody pionowe i podłoga ---
     sciana = p.get("Ściana zewnętrzna", [])
-    if u_przegrody("sciana_U_reczne", sciana, 0.13, 0.04, False, "Ściana zewnętrzna", "Ściana zewnętrzna:"):
-        grub = sum(g for m, g in sciana if m not in POMIJANE)
+    grub = sum(g for m, g in sciana if m not in POMIJANE)
+    if grub < MIN_SCIANA_CM:  # nie licz ściany z samego tynku — to dawało kilkanaście kW błędu
+        pytaj(f"Audyt nie podaje muru ściany zewnętrznej (warstwy: {_opis(sciana) or 'brak'}) — wpisz materiał, "
+              "grubość i ocieplenie.", ["sciana_material", "sciana_grubosc", "sciana_ocieplenie"], "Ściana zewnętrzna:")
+    elif u_przegrody("sciana_U_reczne", sciana, 0.13, 0.04, False, "Ściana zewnętrzna", "Ściana zewnętrzna:",
+                     lam=lam_sciana):
+        bloczki = [f"{m} {g:g} cm" for m, g in sciana if m in cfg["warstwy_audytu_sciana"]]
+        if bloczki:
+            u_lity = _u_z_warstw(sciana, 0.13, 0.04, lam, False)[0]
+            d.uwagi["sciana_U_reczne"] += (f". „{', '.join(bloczki)}” przyjęto jako beton komórkowy (λ 0,35), jak "
+                                           f"projektanci w Purmo; dla litego betonu byłoby U = {u_lity:.2f}")
+            if u_lity > 1.25 * d.get("sciana_U_reczne"):
+                szacowane.add("sciana_U_reczne")
         ustaw("sciana_grubosc", max(5.0, grub - 3), ZRODLO_WYLICZONE)
         ustaw("sciana_ocieplenie_grubosc", 0.0, ZRODLO_WYLICZONE)
     u_przegrody("fund_U_reczne", p.get("Ściana fundamentowa", []), 0.13, 0.04, False, "Ściana fundamentowa",
                 "Ściana fundamentowa:")
     ustaw("piwnica", "Brak", ZRODLO_WYLICZONE, "Audyt podaje podłogę na gruncie — przyjęto brak piwnicy.")
+    ustaw("podloga_grubosc_calk", sum(g for m, g in p.get("Podłoga na gruncie", []) if m not in POMIJANE) or None,
+          ZRODLO_PRZELICZONE)
     u_przegrody("podloga_U_reczne", p.get("Podłoga na gruncie", []), 0.17, 0.04, True, "Podłoga na gruncie",
                 "Podłoga na gruncie:", "U z warstw (bez gruntu)")
 
     # --- kondygnacje i poddasze ---
     sufit_ogrz = "Strop / sufit ogrzewany" in p
     kond_audyt = int(r["kondygnacje"]) if r.get("kondygnacje") else None
-    # „Strop / sufit ogrzewany” = jedyna górna przegroda. Przy 1 kondygnacji to sufit parteru, nie poddasze.
-    poddasze = sufit_ogrz and kond_audyt != 1
+    odp = (r.get("poddasze") or "").strip().lower()
+    ukryte_poddasze = odp not in ("tak", "nie") and not sufit_ogrz and _parter_za_maly(r, grub or 40)
+    if ukryte_poddasze:
+        pytaj(f"Audyt podaje 1 kondygnację, ale {r['pow']:g} m² ogrzewanych nie mieści się na parterze — przyjęto "
+              "ogrzewane poddasze. Sprawdź liczbę kondygnacji.", ["poddasze_uzytkowe"], "Liczba kondygnacji")
+    # „Poddasze ogrzewane: tak” rozstrzyga; bez tego pola — „strop / sufit ogrzewany” to strop pod ogrzewanym poddaszem.
+    poddasze = odp == "tak" or (odp != "nie" and (sufit_ogrz or ukryte_poddasze))
+    if poddasze and kond_audyt in (None, 1):
+        kond_audyt = 2  # parter + poddasze; audytorzy wpisują tu często „1” albo nic
+    # W takim domu „strop / sufit ogrzewany” leży między ogrzewanymi piętrami i nic nie mówi o dachu.
+    miedzypietrowy = poddasze and sufit_ogrz
 
     # --- strop pod nieogrzewanym strychem / dach nad poddaszem ogrzewanym ---
-    for nazwa, pole, rsi_rse in (("unheated ceiling", "strop", (0.10, 0.10)),
-                                 ("Strop / sufit ogrzewany", "dach" if poddasze else "strop", (0.10, 0.04))):
-        if nazwa not in p:
-            continue
-        warstwy = p[nazwa]
+    pokrycie = cfg["geometria"]["grubosc_pokrycia_dachu"]
+    if poddasze:
+        izol = r.get("dach_izolacja")
+        if izol:
+            ustaw("dach_U_reczne", round(1 / (0.10 + 0.04 + izol / 100 / lam["Styropian"]), 3), ZRODLO_WPROST,
+                  f"Izolacja dachu {izol:g} cm (λ 0,040)", szukaj="Grubość izolacji dachu")
+            ustaw("dach_grubosc_calk", izol + pokrycie, ZRODLO_PRZELICZONE)
+        elif izol == 0 or (r.get("dach_ocieplony") or "").strip().lower() == "nie":
+            pytaj("Audyt mówi, że dach nad ogrzewanym poddaszem nie jest ocieplony. Potwierdź: wpisz 0 albo rzeczywistą "
+                  "grubość.", ["dach_izolacja_grubosc"], "Dach ocieplony")
+        else:
+            pytaj("Audyt nie podaje ocieplenia dachu nad ogrzewanym poddaszem — zapytaj audytora lub właściciela.",
+                  ["dach_izolacja_grubosc"], "Poddasze ogrzewane")
+    else:
+        nazwa = "unheated ceiling" if "unheated ceiling" in p else "Strop / sufit ogrzewany"
+        warstwy = p.get(nazwa, [])
         if _ma_izolacje(warstwy):
-            u_przegrody(f"{pole}_U_reczne", warstwy, *rsi_rse, True, nazwa, nazwa)
-            if pole == "dach" and "unheated ceiling" not in p:
-                # jedyna górna przegroda — także sufit poddasza pod strychem (jętki)
-                u_przegrody("strop_U_reczne", warstwy, 0.10, 0.10, True, nazwa, nazwa, "Sufit poddasza = dach")
-        else:  # brak izolacji: program przyjmie jawne założenie i poprosi o potwierdzenie
-            cel = "strop" if pole == "strop" or "unheated ceiling" not in p else pole
-            if cel == "strop":
-                konstr = "Drewniany" if any(m == "Drewno" for m, _ in warstwy) else "Żelbetowy monolityczny"
-                ustaw("strop_konstrukcja", konstr, ZRODLO_WYLICZONE, f"Warstwy w audycie: {_opis(warstwy) or 'brak'}",
-                      szukaj=nazwa)
-                ustaw("strop_grubosc", next((g for m, g in warstwy if m.startswith(("Żelbet", "Drewno", "Beton"))), 10.0),
-                      ZRODLO_WYLICZONE)
-            po_polsku = {"unheated ceiling": "stropu pod nieogrzewanym strychem",
-                         "Strop / sufit ogrzewany": "dachu / sufitu nad częścią ogrzewaną"}[nazwa]
-            pytaj(f"Audyt nie podaje izolacji {po_polsku} (warstwy: {_opis(warstwy) or 'brak'}) — "
-                  "sprawdź, czy jest ocieplenie.", [f"{cel}_izolacja_grubosc"], nazwa)
+            u_przegrody("strop_U_reczne", warstwy, 0.10, 0.04, True, "Strop pod nieogrzewanym strychem", nazwa)
+            ustaw("dach_grubosc_calk", pokrycie + sum(g for m, g in warstwy if m in IZOLACJE or m == NIEZNANA),
+                  ZRODLO_PRZELICZONE)
+        elif warstwy:
+            konstr = "Drewniany" if any(m == "Drewno" for m, _ in warstwy) else "Żelbetowy monolityczny"
+            ustaw("strop_konstrukcja", konstr, ZRODLO_WYLICZONE, f"Warstwy w audycie: {_opis(warstwy)}", szukaj=nazwa)
+            ustaw("strop_grubosc", next((g for m, g in warstwy if m.startswith(("Żelbet", "Drewno", "Beton", "Strop"))),
+                                        10.0), ZRODLO_WYLICZONE)
+            pytaj(f"Audyt nie podaje izolacji stropu pod nieogrzewanym strychem (warstwy: {_opis(warstwy)}) — zapytaj "
+                  "audytora lub właściciela.", ["strop_izolacja_grubosc"], nazwa)
+    if not poddasze and d.get("strop_U_reczne") is None and d.get("strop_konstrukcja") is None:
+        ustaw("strop_konstrukcja", "Drewniany", ZRODLO_WYLICZONE, "Audyt nie opisuje stropu ani dachu.")
+        pytaj("Audyt nie opisuje stropu ani dachu — zapytaj audytora o ocieplenie.", ["strop_izolacja_grubosc"])
 
     # --- geometria ze ścian elewacyjnych ---
     el = r["elewacje"]
     wys = [e["wys"] or e["bok"] for e in el if (e["wys"] or e["bok"])]
-    if any(e["szer"] or e["podstawa"] for e in el) and wys:
-        h_e = st.median(wys)
+    if any(e["szer"] or e["podstawa"] for e in el):
+        h_e = st.median(wys) if wys else WYS_KONDYGNACJI
         dl, sz, sz_pewna = _wymiary_rzutu(el)
         if kond_audyt:
             kond = kond_audyt
-        elif poddasze:
-            kond = max(1, int(h_e // WYS_KONDYGNACJI)) + 1
         else:
             kond = max(1, round(h_e / WYS_KONDYGNACJI))
         pelne = max(1, kond - 1) if poddasze else kond
@@ -324,12 +403,19 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
                               + (f" (szczyt {e['szczyt']})" if e.get("szczyt") else "") for e in el)
         ustaw("obrys", "Prostokąt", ZRODLO_WYLICZONE)
         ustaw("dl_budynku", dl, ZRODLO_WYLICZONE, f"Ze ścian elewacyjnych: {opis_elew}", szukaj="Ściana elewacyjna nr")
+        prost, troj = _pola_elewacji(el)
+        udzial = cfg["geometria"]["szczyt_ogrzewany_udzial"] if poddasze else 0.0
+        if prost:
+            ustaw("sciany_pow_elewacji", round(prost + udzial * troj), ZRODLO_WYLICZONE,
+                  f"Suma pól ścian elewacyjnych: prostokąty {prost:.0f} m²"
+                  + (f" + {udzial:.0%} trójkątów szczytu {troj:.0f} m²" if udzial and troj else ""),
+                  szukaj="Ściana elewacyjna nr")
         ustaw("szer_budynku", round(sz, 2) if sz else None, ZRODLO_WYLICZONE, f"Ze ścian elewacyjnych: {opis_elew}",
               szukaj="Ściana elewacyjna nr")
         zr_kond = ZRODLO_WPROST if kond_audyt else ZRODLO_WYLICZONE
         gdzie_kond = "Liczba kondygnacji" if kond_audyt else "Ściana elewacyjna nr"  # wycinek: skąd wartość
         if not kond_audyt:
-            szacowane |= {"liczba_pieter", "h_parter", "h_kolanka"}
+            szacowane.add("liczba_pieter")
         uw_kond = None if kond_audyt else f"Wyliczono z wysokości ścian ({h_e:g} m) — sprawdź."
         szczyty = [e for e in el if e["ksztalt"] == "prostokąt_trójkąt" and e["szczyt"] and e["bok"] and e["podstawa"]]
         if szczyty:
@@ -338,39 +424,31 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
             ustaw("dach_rodzaj", "Skośny dwuspadowy", ZRODLO_WYLICZONE)
             ustaw("kat_dachu", round(min(max(kat, 10), 60)), ZRODLO_WYLICZONE,
                   f"Ze ściany szczytowej: podstawa {s0['podstawa']:g} m, szczyt {s0['szczyt']:g} m, bok {s0['bok']:g} m")
-        elif poddasze:
-            ustaw("dach_rodzaj", "Skośny dwuspadowy", ZRODLO_WYLICZONE)
-            ustaw("kat_dachu", 35, ZRODLO_WYLICZONE, "Audyt nie podaje wymiarów ściany szczytowej — przyjęto 35°.")
-            szacowane.add("kat_dachu")
-            pytaj("Audyt nie podaje kąta dachu (brak wymiarów szczytu) — przyjęto 35°, sprawdź.", ["kat_dachu"],
-                  "Ściana elewacyjna nr")
-        if poddasze:
-            szacowane.add("poddasze_uzytkowe")
-            ustaw("poddasze_uzytkowe", "Tak", ZRODLO_WYLICZONE, "Audyt podaje „strop / sufit ogrzewany” — przyjęto "
-                  "ogrzewane poddasze pod skosami.", szukaj="Strop / sufit ogrzewany")
-            ustaw("strych_nieogrzewany", "Tak", ZRODLO_WYLICZONE)
-            ustaw("liczba_pieter", max(0, pelne - 1), zr_kond, uw_kond, szukaj=gdzie_kond)
-            ustaw("h_parter", 2.5, ZRODLO_WYLICZONE)
-            ustaw("h_pietra", 2.5, ZRODLO_WYLICZONE)
-            ustaw("h_poddasza", 2.5, ZRODLO_WYLICZONE)
-            ustaw("h_kolanka", round(max(0.0, min(h_e - pelne * WYS_KONDYGNACJI, 2.0)), 2), ZRODLO_WYLICZONE,
-                  f"Wysokość ścian {h_e:g} m − {pelne} kondygnacje × {WYS_KONDYGNACJI} m")
         else:
-            h = round(max(2.2, min(h_e / kond - 0.3, 3.5)), 2)
+            ustaw("dach_rodzaj", "Skośny dwuspadowy", ZRODLO_WYLICZONE)
+        if poddasze:
+            if odp != "tak":
+                szacowane.add("poddasze_uzytkowe")
+            ustaw("poddasze_uzytkowe", "Tak", ZRODLO_WPROST if odp == "tak" else ZRODLO_WYLICZONE,
+                  "Audyt: poddasze ogrzewane" if odp == "tak" else
+                  "Powierzchnia ogrzewana nie mieści się na parterze — przyjęto ogrzewane poddasze." if ukryte_poddasze else
+                  "Audyt podaje „strop / sufit ogrzewany” — przyjęto ogrzewane poddasze.",
+                  szukaj="Poddasze ogrzewane" if odp == "tak" else "Strop / sufit ogrzewany")
+        else:
             ustaw("poddasze_uzytkowe", "Nie", ZRODLO_WYLICZONE)
-            ustaw("strych_nieogrzewany", "Tak", ZRODLO_WYLICZONE)
-            ustaw("liczba_pieter", kond - 1, zr_kond, uw_kond, szukaj=gdzie_kond)
-            ustaw("h_parter", h, ZRODLO_WYLICZONE, f"Wysokość ścian {h_e:g} m / {kond} kondygnacje − strop",
-                  szukaj="Ściana elewacyjna nr")
-            ustaw("h_pietra", h, ZRODLO_WYLICZONE)
+        ustaw("strych_nieogrzewany", "Tak", ZRODLO_WYLICZONE)
+        ustaw("liczba_pieter", max(0, pelne - 1), zr_kond, uw_kond, szukaj=gdzie_kond)
 
     # --- okna i drzwi ---
     okna = [o for e in el for o in e["okna"]]
     u_bez_pow = [u for e in el for u in e.get("okna_bez_pow", [])]
     drzwi = [x for e in el for x in e["drzwi"]]
     balkonowe = [x for x in drzwi if x["typ"] == "balkonowe_tarasowe"]
-    bramy = [x for x in drzwi if x["typ"] == "bramy_garazowe"]
-    wejsciowe = [x for x in drzwi if x["typ"] not in ("balkonowe_tarasowe", "bramy_garazowe")]
+    bramy = [x for x in drzwi if x["typ"] == "bramy_garazowe" and x["pow"]]
+    wejsciowe = [x for x in drzwi if x["typ"] != "balkonowe_tarasowe"]
+    balkonowe = [x for x in balkonowe if x["pow"]]
+    for x in wejsciowe:
+        x["pow"] = x["pow"] or cfg["zalozenia"]["drzwi_szer"] * cfg["zalozenia"]["drzwi_wys"]
     przeszklenia = okna + balkonowe  # drzwi balkonowe liczone jak okna
     if przeszklenia:
         pow_ = [o["pow"] for o in przeszklenia]
@@ -389,27 +467,28 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
     u_okien = [o["U"][1] for o in przeszklenia if o["U"]] + [u[1] for u in u_bez_pow if u]
     if u_okien:
         ustaw("okna_U_reczne", round(st.mean(u_okien), 2), ZRODLO_WPROST,
-              "Górna wartość Uw z audytu (katalogowa; program dolicza osadzenie)", szukaj="Okno 1:")
+              "Górna wartość Uw z audytu", szukaj="Okno 1:")
     elif przeszklenia:
-        pytaj("Audyt nie podaje U okien — uzupełnij typ szyb i rok montażu.", ["okna_typ", "okna_rok"], "Okno 1:")
+        ustaw("okna_U_reczne", cfg["norma"]["U_okna_purmo"], ZRODLO_PRZELICZONE, "Audyt nie podaje U okien — standard firmy")
     if bramy:
-        pytaj(f"Pominięto {len(bramy)} bram(y) garażowe ({sum(b['pow'] for b in bramy):g} m²) — garaż przyjęto jako "
-              "nieogrzewany. Jeśli jest ogrzewany, dopisz bramę jako drzwi.", [], "bramy_garazowe")
+        d.uwagi["garaz"] = f"Brama garażowa {sum(b['pow'] for b in bramy):g} m² liczona jak drzwi (garaż w obrysie, jak w Purmo)"
     if wejsciowe:
-        ustaw("drzwi_ilosc", len(wejsciowe), ZRODLO_WYLICZONE)
-        sr = sum(x["pow"] for x in wejsciowe) / len(wejsciowe)
-        ustaw("drzwi_szer", round(min(max(sr / 2.0, 0.6), 3.0), 2), ZRODLO_WYLICZONE, f"Średnio {sr:g} m² na drzwi (wys. 2 m)")
+        suma = sum(x["pow"] for x in wejsciowe)
+        sztuk = max(len(wejsciowe), math.ceil(suma / 6))  # brama 5×2 m = dwie „sztuki” po ≤ 3 m szerokości
+        ustaw("drzwi_ilosc", sztuk, ZRODLO_WYLICZONE)
+        ustaw("drzwi_szer", max(suma / sztuk / 2.0, 0.6), ZRODLO_WYLICZONE,
+              f"Razem {suma:g} m² drzwi" + (" z bramą garażową" if bramy else ""))
         ustaw("drzwi_wys", 2.0, ZRODLO_WYLICZONE)
         u_drzwi = [x["U"][1] for x in wejsciowe if x["U"]]
-        if u_drzwi:
-            ustaw("drzwi_U_reczne", round(st.mean(u_drzwi), 2), ZRODLO_WPROST, "Ud z audytu (program dolicza osadzenie)")
-        else:
-            ustaw("drzwi_rok", int(r["rok"]) if r["rok"] else None, ZRODLO_WYLICZONE,
-                  "Audyt nie podaje U drzwi — przyjęto typowe dla roku budowy.")
-            szacowane.add("drzwi_rok")
-    else:
-        pytaj("Audyt nie wymienia drzwi zewnętrznych w ścianach elewacyjnych — wpisz ich liczbę (0, jeśli brak).",
-              ["drzwi_ilosc"], "Ściana elewacyjna nr")
+        ustaw("drzwi_U_reczne", round(st.mean(u_drzwi), 2) if u_drzwi else cfg["norma"]["U_drzwi_purmo"],
+              ZRODLO_WPROST if u_drzwi else ZRODLO_PRZELICZONE,
+              "Ud z audytu" if u_drzwi else "Audyt nie podaje U drzwi — standard firmy")
+    else:  # każdy dom ma drzwi wejściowe; projektanci też dodają jedne typowe
+        ustaw("drzwi_ilosc", 1, ZRODLO_WYLICZONE, "Audyt nie wymienia drzwi — przyjęto jedne wejściowe 2 m²")
+        ustaw("drzwi_szer", 1.0, ZRODLO_PRZELICZONE)
+        ustaw("drzwi_wys", 2.0, ZRODLO_PRZELICZONE)
+        ustaw("drzwi_U_reczne", cfg["norma"]["U_drzwi_purmo"], ZRODLO_PRZELICZONE, "Standard firmy")
+        szacowane.add("drzwi_ilosc")
 
     for k, zr in d.zrodla.items():
         if zr == ZRODLO_WYLICZONE and k not in szacowane:
