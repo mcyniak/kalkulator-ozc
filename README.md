@@ -36,8 +36,9 @@ Skany i zdjęcia protokołów odręcznych czyta AI, co wymaga klucza API Anthrop
 - Wysokość kondygnacji z szablonu (2,5 m Strzałkowo/Łowicz, 3,0 m Zagórów) ustawia się w **Ustawieniach**.
 - Zakładka **Kontrola Purmo**: wrzuć `.ozr` (albo raport PDF) — program pokaże złą temperaturę w domu, „straty” między
   piętrami, pomyloną temperaturę zewnętrzną i poda wynik przy 20 °C.
-- Gdy audyt nie podaje ocieplenia dachu, program pokazuje widełki i nie zapisze raportu, dopóki ktoś nie wpisze
-  grubości albo świadomie nie przyjmie typowej. Ściana bez podanego muru też zatrzymuje obliczenia.
+- Czego nie ma w audycie (ocieplenie, mur, podłoga, okna, drzwi), program dopisuje tak, jak projektanci w Purmo: typową
+  wartość dla wieku domu (`[dopisywanie]` w `konfiguracja.toml`). Jest oznaczona „dopisane jak w Purmo”, widać ją
+  na ekranie razem z zakresem wyniku i w raporcie Word. Wymiarów domu i strefy klimatycznej program nie zgaduje.
 
 ## Pliki
 - `konfiguracja.toml` — wszystkie wartości normowe, biblioteka przegród, założenia domyślne (ze źródłami).

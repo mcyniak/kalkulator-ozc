@@ -12,7 +12,7 @@ import statistics as st
 import pypdfium2 as pdfium
 
 from .ai_odczyt import Pytanie, WynikOdczytu
-from .dane import Dane, Miejsce, uzupelnij_domyslne
+from .dane import ZRODLO_PROJEKTANT, Dane, Miejsce, uzupelnij_domyslne
 from .konfiguracja import wczytaj_konfiguracje
 from .pdf import BLOKADA_PDF
 
@@ -23,6 +23,7 @@ IZOLACJE = {"Styropian", "Wełna mineralna", "Wełna skalna", "Wełna szklana", 
 POMIJANE = {"Inne"}
 MIN_SCIANA_CM = 10  # cieńsza ściana = audyt nie podał muru (sam tynk/ocieplenie)
 NIEZNANA = "—"
+CM_NIEOCIEPLONY_DACH = 5.0  # tyle wpisał projektant w domu, w którym audyt mówi „dach nieocieplony”
 WYS_KONDYGNACJI = 2.8  # [m] na kondygnację z biegiem stropu — do wyliczania liczby kondygnacji z wysokości ścian
 
 
@@ -357,6 +358,10 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
                   f"Izolacja dachu {izol:g} cm (λ 0,040)", szukaj="Grubość izolacji dachu")
             ustaw("dach_grubosc_calk", izol + pokrycie, ZRODLO_PRZELICZONE)
         elif izol == 0 or (r.get("dach_ocieplony") or "").strip().lower() == "nie":
+            ustaw("dach_izolacja_grubosc", CM_NIEOCIEPLONY_DACH, ZRODLO_WYLICZONE,
+                  f"Audyt mówi, że dach nie jest ocieplony. Wpisano {CM_NIEOCIEPLONY_DACH:g} cm, jak projektant w takim domu. "
+                  "Jeśli ocieplenia naprawdę nie ma, wpisz 0.", szukaj="Dach ocieplony")
+            szacowane.add("dach_izolacja_grubosc")
             pytaj("Audyt mówi, że dach nad ogrzewanym poddaszem nie jest ocieplony. Potwierdź: wpisz 0 albo rzeczywistą "
                   "grubość.", ["dach_izolacja_grubosc"], "Dach ocieplony")
         else:
@@ -484,11 +489,10 @@ def interpretuj(r: dict, strony: _Strony | None = None) -> WynikOdczytu:
               ZRODLO_WPROST if u_drzwi else ZRODLO_PRZELICZONE,
               "Ud z audytu" if u_drzwi else "Audyt nie podaje U drzwi — standard firmy")
     else:  # każdy dom ma drzwi wejściowe; projektanci też dodają jedne typowe
-        ustaw("drzwi_ilosc", 1, ZRODLO_WYLICZONE, "Audyt nie wymienia drzwi — przyjęto jedne wejściowe 2 m²")
+        ustaw("drzwi_ilosc", 1, ZRODLO_PROJEKTANT, "Audyt nie wymienia drzwi — przyjęto jedne wejściowe 2 m²")
         ustaw("drzwi_szer", 1.0, ZRODLO_PRZELICZONE)
         ustaw("drzwi_wys", 2.0, ZRODLO_PRZELICZONE)
         ustaw("drzwi_U_reczne", cfg["norma"]["U_drzwi_purmo"], ZRODLO_PRZELICZONE, "Standard firmy")
-        szacowane.add("drzwi_ilosc")
 
     for k, zr in d.zrodla.items():
         if zr == ZRODLO_WYLICZONE and k not in szacowane:

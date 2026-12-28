@@ -56,6 +56,16 @@ def test_raport_word_zawiera_adres_wynik_i_wykresy(tmp_path):
     assert len(doc.inline_shapes) == 2  # dwa wykresy kołowe
 
 
+def test_raport_wymienia_wartosci_ktorych_nie_bylo_w_audycie(tmp_path):
+    from docx import Document
+    for zmiany, jest in ((dict(strop_U_reczne=None), True), ({}, False)):
+        d = prosty_budynek(**zmiany)
+        docx, _ = utworz_raport(d, oblicz(d), tmp_path, pdf=False)
+        tekst = "\n".join(p.text for p in Document(str(docx)).paragraphs)
+        assert ("WARTOŚCI PRZYJĘTE" in tekst) == jest
+        assert ("Grubość izolacji (D4. Strop pod nieogrzewanym strychem): 10 cm" in tekst) == jest
+
+
 def test_druga_warstwa_muru():
     jedna = przegrody.u_sciany("Bloczek betonowy", 24, "Styropian EPS", 6)
     dwie = przegrody.u_sciany("Bloczek betonowy", 24, "Styropian EPS", 6, "Cegła ceramiczna pełna", 12)
@@ -64,18 +74,20 @@ def test_druga_warstwa_muru():
 
 def test_pola_do_uzupelnienia_bez_okien_i_drzwi():
     d = prosty_budynek(okna_srednie=None, drzwi_ilosc=None)
-    braki = pola_do_uzupelnienia(d)
-    assert {"okna_male", "okna_srednie", "okna_duze", "drzwi_ilosc"} <= set(braki)
+    assert "okna_srednie" in pola_do_uzupelnienia(d)  # bez powierzchni domu liczby okien nie da się oszacować
+    d.wartosci["pow_ogrz_dekl"] = 100.0
+    assert pola_do_uzupelnienia(d) == []
     assert pola_do_uzupelnienia(prosty_budynek()) == []
 
 
 def test_strop_bez_podanej_izolacji_dostaje_jawne_zalozenie():
-    from ozc.obliczenia import zalozenia_kluczowe
+    from ozc.obliczenia import dopisane, dopisz_jak_projektant
     d = prosty_budynek(dach_rodzaj="Skośny dwuspadowy", strop_U_reczne=None, strop_konstrukcja="Żelbetowy monolityczny",
                        strop_grubosc=10.0)
-    assert zalozenia_kluczowe(d) == {"strop_izolacja_grubosc": 10.0}  # bez roku budowy
+    assert dopisane(d) == ["strop_izolacja_grubosc"]
+    assert dopisz_jak_projektant(d).get("strop_izolacja_grubosc") == 10.0  # bez roku budowy
     w = oblicz(d)
-    assert any("Grubość izolacji" in z and "założenie domyślne" in z for z in w.zalozenia)
+    assert any("Grubość izolacji" in z and "dopisane jak w Purmo" in z for z in w.zalozenia)
     assert w.U["strop"] < 1.0  # 10 cm żelbetu + 5 cm wełny, nie goły strop
 
 

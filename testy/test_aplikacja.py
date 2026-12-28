@@ -50,16 +50,20 @@ def test_zatwierdz_zapisuje_i_przechodzi_do_nastepnego(tmp_path, monkeypatch):
     at = AppTest.from_file(str(KATALOG_PROJEKTU / "app.py"), default_timeout=60)
     at.session_state["audyty"] = [audyt(1), audyt(2)]
     at.run()
-    # audyt nie podaje ocieplenia stropu → widełki zamiast wyniku i brak zapisu bez decyzji człowieka
-    assert any("Wynik wstępny" in m.label and "–" in m.value for m in at.metric)
-    next(b for b in at.button if b.label.startswith("Zatwierdź")).click().run()
-    assert not at.exception and not at.session_state["audyty"][0]["zapisano"]
-    assert any("grubość ocieplenia" in e.value for e in at.error)
-    next(c for c in at.checkbox if "Nie da się ustalić" in c.label).check().run()
+    # audyt nie podaje ocieplenia stropu → program dopisuje typowe, mówi o tym i pokazuje zakres
+    assert at.metric[0].value.endswith("kW") and any("Dopisane przez program" in h.value for h in at.header)
+    assert any("spoza audytu" in c.value and "–" in c.value for c in at.caption)
+    # zmiana roku budowy → nowa typowa wartość, a nie „wpisana przez człowieka”
+    next(t for t in at.text_input if t.key.endswith("_rok_budowy")).set_value("2015").run()
+    next(b for b in at.button if b.label == "Przelicz").click().run()
+    d = at.session_state["audyty"][0]["dane"]
+    assert d.get("strop_izolacja_grubosc") == 15 and d.zrodla["strop_izolacja_grubosc"] == "dopisane jak w Purmo"
+    assert next(t for t in at.text_input if t.key.endswith("_strop_izolacja_grubosc")).value == "15"
     next(b for b in at.button if b.label.startswith("Zatwierdź")).click().run()
     assert not at.exception
     audyty = at.session_state["audyty"]
     assert audyty[0]["zapisano"] and not audyty[1]["zapisano"]
+    assert audyty[0]["dane"].zrodla["strop_izolacja_grubosc"] == "dopisane jak w Purmo"  # zapis nie udaje danych z audytu
     assert at.session_state["wybrany_audyt"] == 1          # przeszedł do następnego
     assert any("Zapisano: Lipowa 1" in s.value for s in at.success)
     assert list((tmp_path / "adresy").glob("*/OZC_*.docx"))

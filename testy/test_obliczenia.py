@@ -7,7 +7,7 @@ import pytest
 from ozc import grunt
 from ozc.dane import BladDanych, Dane, normalizuj, wczytaj_xlsx
 from ozc.konfiguracja import KATALOG_PROJEKTU, wczytaj_konfiguracje
-from ozc.obliczenia import oblicz, widelki, zalozenia_kluczowe
+from ozc.obliczenia import dopisane, dopisz_jak_projektant, oblicz, pola_do_uzupelnienia, widelki
 from ozc.szablon import zbuduj_skoroszyt
 
 CFG = wczytaj_konfiguracje()
@@ -96,8 +96,9 @@ def test_brak_danych_daje_czytelny_blad():
 
 
 def test_brak_U_przegrody_nie_daje_cichego_zera():
-    with pytest.raises(BladDanych):
-        oblicz(prosty_budynek(strop_U_reczne=None))
+    w = oblicz(prosty_budynek(strop_U_reczne=None))
+    assert 0.3 < w.U["strop"] < 0.6
+    assert any("Strop pod" in z and "dopisane jak w Purmo" in z for z in w.zalozenia)  # zawsze jawnie
 
 
 def test_protokol_24(tmp_path: Path):
@@ -118,10 +119,51 @@ def test_wskazniki_na_tej_samej_podstawie_co_obliczenia():
     assert f"{w.phi_HL / 100:.0f} W/m²" in "\n".join(w.kroki)
 
 
-def test_brak_ocieplenia_dachu_daje_widelki_a_nie_pewny_wynik():
+# --- dopisywanie tego, czego nie ma w audycie ------------------------------------------------
+
+def test_brak_ocieplenia_dachu_dopisany_i_pokazany_zakres():
     d = prosty_budynek(strop_U_reczne=None, strop_konstrukcja="Żelbetowy monolityczny", strop_grubosc=20.0,
                        rok_budowy=2010)
-    assert zalozenia_kluczowe(d) == {"strop_izolacja_grubosc": 15.0}  # podpowiedź dla domów po 2006 r.
+    assert dopisane(d) == ["strop_izolacja_grubosc"]
+    assert dopisz_jak_projektant(d).get("strop_izolacja_grubosc") == 15.0
     lo, hi = widelki(d)
     assert lo < oblicz(d).phi_HL < hi and hi - lo > 500
-    assert widelki(prosty_budynek()) is None  # wszystko podane → jeden wynik
+    assert widelki(prosty_budynek()) is None  # wszystko podane → nic nie dopisano
+
+
+def test_sam_obrys_strefa_i_powierzchnia_wystarcza():
+    d = Dane(dict(strefa="II", t_int=20.0, dl_budynku=11.0, szer_budynku=9.0, liczba_pieter=1, pow_ogrz_dekl=160.0))
+    assert pola_do_uzupelnienia(d) == []
+    assert {"sciana_ocieplenie_grubosc", "strop_izolacja_grubosc", "podloga_izolacja_grubosc", "okna_srednie",
+            "drzwi_ilosc"} <= set(dopisane(d))
+    lo, hi = widelki(d)
+    assert 5000 < lo < oblicz(d).phi_HL < hi < 20000
+
+
+def test_kilka_brakow_nie_sumuje_najgorszych_przypadkow():
+    pelne = prosty_budynek(pow_ogrz_dekl=100.0)
+    def szer(**brak):
+        lo, hi = widelki(prosty_budynek(pow_ogrz_dekl=100.0, **brak))
+        return hi - lo
+    dach, podloga = szer(strop_U_reczne=None), szer(podloga_U_reczne=None)
+    assert widelki(pelne) is None
+    assert max(dach, podloga) < szer(strop_U_reczne=None, podloga_U_reczne=None) < dach + podloga
+
+
+def test_wymiarow_i_strefy_program_nie_zgaduje():
+    assert {"dl_budynku", "szer_budynku", "strefa"} <= set(pola_do_uzupelnienia(Dane({"pow_ogrz_dekl": 160.0, "t_int": 20.0})))
+
+
+def test_wartosc_czlowieka_wygrywa_a_dopisana_nadaza_za_rokiem():
+    d = dopisz_jak_projektant(prosty_budynek(strop_U_reczne=None, rok_budowy=1980))
+    assert d.get("strop_izolacja_grubosc") == 10.0
+    d.wartosci["rok_budowy"] = 2015
+    assert dopisz_jak_projektant(d).get("strop_izolacja_grubosc") == 15.0
+    d.wartosci["strop_izolacja_grubosc"], d.zrodla["strop_izolacja_grubosc"] = 30.0, "uzupełnione przez człowieka"
+    po = dopisz_jak_projektant(d)
+    assert po.get("strop_izolacja_grubosc") == 30.0 and "strop_izolacja_grubosc" not in dopisane(po)
+
+
+def test_brak_ocieplenia_podany_w_audycie_nie_jest_poprawiany():
+    d = dopisz_jak_projektant(prosty_budynek(strop_U_reczne=None, strop_konstrukcja="Drewniany", strop_izolacja="Brak"))
+    assert d.get("strop_izolacja") == "Brak" and d.get("strop_izolacja_grubosc") is None

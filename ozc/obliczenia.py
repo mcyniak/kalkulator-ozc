@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import grunt, przegrody
-from .dane import ZRODLO_DOMYSLNE, BladDanych, Dane
+from .dane import ZRODLO_DOMYSLNE, ZRODLO_PROJEKTANT, BladDanych, Dane
 from .dobor import kontrola_paliwa
 from .geometria import Geometria, jak_w_purmo, oblicz_geometrie
 from .konfiguracja import wczytaj_konfiguracje
@@ -169,19 +169,29 @@ def sprawdz_kompletnosc(d: Dane) -> list[str]:
     return [etykieta_z_sekcja(k) for k in brakujace_pola(d)]
 
 
-def zalozenia_kluczowe(dane: Dane) -> dict[str, float]:
-    """Założenia, które mocno zmieniają wynik i wymagają potwierdzenia człowieka: {klucz: przyjęta wartość}."""
+def dopisz_jak_projektant(dane: Dane) -> Dane:
+    """Kopia danych z brakami uzupełnionymi tak, jak robią to projektanci w Purmo (źródło ZRODLO_PROJEKTANT).
+
+    Wcześniej dopisane wartości są liczone od nowa, żeby nadążały za poprawkami człowieka (np. rokiem budowy).
+    """
+    wynik = dane.kopia()
+    for k in [k for k, zr in wynik.zrodla.items() if zr == ZRODLO_PROJEKTANT]:
+        for slownik in (wynik.wartosci, wynik.zrodla, wynik.uwagi):
+            slownik.pop(k, None)
+    d = wynik.kopia()
+    _domysl_brakujace(d, [])
+    for k, zr in d.zrodla.items():
+        if zr == ZRODLO_PROJEKTANT:
+            wynik.wartosci[k], wynik.zrodla[k], wynik.uwagi[k] = d.wartosci[k], zr, d.uwagi[k]
+    return wynik
+
+
+def dopisane(dane: Dane) -> list[str]:
+    """Klucze wartości, których nie było w audycie. Materiał pomija, gdy obok jest dopisana jego grubość."""
     d = dane.kopia()
     _domysl_brakujace(d, [])
-    poddasze = d.get("poddasze_uzytkowe") == "Tak"
-    dach = d.get("dach_rodzaj", "Skośny dwuspadowy")
-    purmo = jak_w_purmo(wczytaj_konfiguracje())
-    strop_potrzebny = _strop_potrzebny(d)
-    wynik = {}
-    for k, potrzebny in (("strop_izolacja_grubosc", strop_potrzebny), ("dach_izolacja_grubosc", poddasze and (purmo or dach != "Płaski"))):
-        if potrzebny and dane.get(k) is None and d.zrodla.get(k) == ZRODLO_DOMYSLNE:
-            wynik[k] = d.get(k)
-    return wynik
+    klucze = [k for k, zr in d.zrodla.items() if zr == ZRODLO_PROJEKTANT and d.get(k) is not None]
+    return [k for k in klucze if f"{k}_grubosc" not in klucze]
 
 
 def pola_do_uzupelnienia(dane: Dane) -> list[str]:
@@ -191,30 +201,81 @@ def pola_do_uzupelnienia(dane: Dane) -> list[str]:
     return brakujace_pola(d)
 
 
-def _podpowiedz_izolacji_cm(d: Dane, zal: dict) -> float:
-    """Typowe ocieplenie dachu/stropu dla roku budowy — podpowiedź, którą człowiek musi potwierdzić."""
-    rok = d.get("rok_budowy") or 0
-    cm = zal["izolacja_stropu_brak_cm"][0]
-    for od, wartosc in zip(zal["izolacja_stropu_brak_lata"], zal["izolacja_stropu_brak_cm"]):
-        if rok >= od:
-            cm = wartosc
-    return cm
-
-
 def widelki(dane: Dane) -> tuple[float, float] | None:
-    """(min, max) Φ_HL [W], gdy audyt nie podaje ocieplenia dachu/stropu; None = nic nie jest zgadywane."""
-    klucze = list(zalozenia_kluczowe(dane))
+    """(min, max) Φ_HL [W], w jakich zwykle mieści się wynik mimo dopisanych wartości; None = nic nie dopisano.
+
+    Odchyłki od poszczególnych braków są niezależne, więc sumują się geometrycznie — nie zakładamy, że wszystko
+    naraz wypadnie najgorzej. Sprawdzone na kompletnych audytach z usuniętymi danymi: trafia w ok. 85% przypadków.
+    """
+    zakres = wczytaj_konfiguracje()["dopisywanie"]["zakres"]
+    klucze = dopisane(dane)
     if not klucze:
         return None
-    zal = wczytaj_konfiguracje()["zalozenia"]
-    wyniki = []
-    for cm in zal["izolacja_stropu_widelki_cm"]:
-        d = dane.kopia()
-        for k in klucze:
-            d.wartosci[k] = cm
-            d.wartosci[k.removesuffix("_grubosc")] = zal["izolacja_stropu_brak"]
-        wyniki.append(oblicz(d).phi_HL)
-    return min(wyniki), max(wyniki)
+    baza = dopisz_jak_projektant(dane)
+    wynik = oblicz(baza).phi_HL
+    w_dol = w_gore = 0.0
+    for k in klucze:
+        nazwa = "okna_udzial" if k == "okna_srednie" else k.replace("strop_", "dach_")
+        odchylki = [0.0]
+        for skrajna in zakres.get(nazwa, []):
+            d = baza.kopia()
+            d.wartosci[k] = _typowe_okna(d, skrajna) if k == "okna_srednie" else skrajna
+            odchylki.append(oblicz(d).phi_HL - wynik)
+        w_dol += min(odchylki) ** 2
+        w_gore += max(odchylki) ** 2
+    return wynik - w_dol ** 0.5, wynik + w_gore ** 0.5
+
+
+def _typowe_okna(d: Dane, udzial: float) -> int | None:
+    """Liczba okien średnich odpowiadająca udziałowi w powierzchni ogrzewanej; None, gdy powierzchni nie znamy."""
+    pow_ = d.get("pow_ogrz_dekl")
+    okno = d.get("pow_okna_srednie", wczytaj_konfiguracje()["zalozenia"]["pow_okna_srednie"])
+    return min(100, max(1, round(udzial * pow_ / okno))) if pow_ else None
+
+
+def _dopisz_braki(d: Dane) -> None:
+    """Uzupełnia w miejscu to, czego audyt nie podaje, typowymi wartościami z projektów Purmo."""
+    cfg = wczytaj_konfiguracje()
+    t = cfg["dopisywanie"]
+    rok = d.get("rok_budowy") or 0
+    kolumna = max(i for i, od in enumerate(t["lata"]) if rok >= od)
+    wiek = f"dla domu z {rok:.0f} r." if rok else "(rok budowy nieznany)"
+
+    def dopisz(klucz: str, wartosc, opis: str) -> None:
+        if d.get(klucz) is None and wartosc is not None:
+            d.wartosci[klucz] = wartosc
+            d.zrodla[klucz] = ZRODLO_PROJEKTANT
+            d.uwagi[klucz] = f"Nie ma w audycie. {opis}"
+
+    def izolacja(klucz: str, material: str, cm: list[float]) -> None:
+        dopisz(klucz, material, "Najczęstszy materiał w projektach Purmo")
+        if d.get(klucz) not in ("Brak", "Pustka powietrzna"):
+            dopisz(f"{klucz}_grubosc", cm[kolumna], f"Projektanci wpisują zwykle {cm[kolumna]:g} cm {wiek}")
+
+    if d.get("sciana_U_reczne") is None:
+        dopisz("sciana_material", t["sciana_material"], "Typowy mur w projektach Purmo")
+        dopisz("sciana_grubosc", t["sciana_grubosc"][kolumna], f"Typowa grubość muru {wiek}")
+        izolacja("sciana_ocieplenie", t["sciana_ocieplenie"], t["sciana_ocieplenie_grubosc"])
+    if d.get("piwnica") in ("Brak", "Ogrzewana") and d.get("podloga_U_reczne") is None:
+        izolacja("podloga_izolacja", cfg["zalozenia"]["podloga_izolacja"], t["podloga_izolacja_grubosc"])
+    if _strop_potrzebny(d) and d.get("strop_U_reczne") is None:
+        dopisz("strop_konstrukcja", t["strop_konstrukcja"], "Najczęstszy strop pod dachem")
+        izolacja("strop_izolacja", t["dach_izolacja"], t["dach_izolacja_grubosc"])
+    if d.get("poddasze_uzytkowe") == "Tak" and d.get("dach_U_reczne") is None:
+        izolacja("dach_izolacja", t["dach_izolacja"], t["dach_izolacja_grubosc"])
+
+    if all(d.get(f"okna_{k}") is None for k in ("male", "srednie", "duze")):
+        dopisz("okna_srednie", _typowe_okna(d, t["okna_udzial"]),
+               f"Tyle, żeby okna miały {t['okna_udzial']:.0%} powierzchni ogrzewanej, jak zwykle w projektach")
+        dopisz("pow_okna_srednie", cfg["zalozenia"]["pow_okna_srednie"], "Typowe okno")
+    if d.get("okna_U_reczne") is None and (d.get("okna_typ") is None or d.get("okna_rok") is None):
+        dopisz("okna_U_reczne", cfg["norma"]["U_okna_purmo"], "Wartość z szablonu projektantów")
+    dopisz("drzwi_ilosc", t["drzwi_ilosc"], "Projektanci przyjmują jedne drzwi wejściowe")
+    if d.get("drzwi_ilosc"):
+        for k in ("drzwi_szer", "drzwi_wys"):
+            dopisz(k, cfg["zalozenia"][k], "Typowe drzwi wejściowe")
+        if d.get("drzwi_rok") is None:
+            dopisz("drzwi_U_reczne", cfg["norma"]["U_drzwi_purmo"], "Wartość z szablonu projektantów")
 
 
 def _domysl_brakujace(d: Dane, notatki: list[str]) -> None:
@@ -239,16 +300,7 @@ def _domysl_brakujace(d: Dane, notatki: list[str]) -> None:
         if rok:
             przyjmij("drzwi_rok", int(rok), "jak okna / rok budowy")
 
-    # Strop / dach bez podanej izolacji: audyty często pomijają ocieplenie — założenie jawne, do potwierdzenia.
-    zal = wczytaj_konfiguracje()["zalozenia"]
-    podpowiedz_cm = _podpowiedz_izolacji_cm(d, zal)
-    for izol, grub, u_reczne in (("strop_izolacja", "strop_izolacja_grubosc", "strop_U_reczne"),
-                                 ("dach_izolacja", "dach_izolacja_grubosc", "dach_U_reczne")):
-        izolacja_podana = d.get(izol) is not None and d.zrodla.get(izol) != ZRODLO_DOMYSLNE
-        if d.get(u_reczne) is None and d.get(grub) is None and not izolacja_podana:
-            d.wartosci.pop(izol, None)
-            przyjmij(izol, zal["izolacja_stropu_brak"], "audyt nie podaje izolacji")
-            przyjmij(grub, podpowiedz_cm, "audyt nie podaje izolacji — typowo dla roku budowy")
+    _dopisz_braki(d)
 
 
 # ---------------------------------------------------------------------------
@@ -509,7 +561,8 @@ def oblicz(dane: Dane) -> Wynik:
     if d.get("garaz", "Nie") != "Nie":
         ostrzezenia.append("Garaż w bryle budynku nie jest jeszcze uwzględniany osobno — policzono go jak część ogrzewaną "
                            "(wynik lekko zawyżony).")
-    zalozenia = notatki + [f"{_etykieta(k)}: {d.get(k)} — {zr}" for k, zr in d.zrodla.items()
+    zalozenia = notatki + [f"{etykieta_z_sekcja(k)}: {d.get(k)} — {zr}" for k, zr in d.zrodla.items()
+                 if zr == ZRODLO_PROJEKTANT and k in POLA_WEJSCIOWE] + [f"{_etykieta(k)}: {d.get(k)} — {zr}" for k, zr in d.zrodla.items()
                  if k in POLA_WEJSCIOWE and zr in (ZRODLO_DOMYSLNE, "protokół – odczyt niepewny", "AI – do sprawdzenia", "wyliczone z audytu")
                  and d.get(k) is not None]
 

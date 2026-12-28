@@ -16,9 +16,9 @@ from openpyxl.styles import Font
 from ozc import __version__, klucz_api, purmo, ustawienia
 from ozc.ai_odczyt import MODEL, BladOdczytu, Pytanie, odczytaj_audyt
 from ozc.import_flexipower import importuj, rozpoznaj
-from ozc.dane import BladDanych, Dane, Miejsce, normalizuj, opcje_listy, uzupelnij_domyslne, wczytaj_xlsx
+from ozc.dane import ZRODLO_PROJEKTANT, BladDanych, Dane, Miejsce, normalizuj, opcje_listy, uzupelnij_domyslne, wczytaj_xlsx
 from ozc.konfiguracja import KATALOG_DANYCH, KATALOG_PROJEKTU, wczytaj_konfiguracje
-from ozc.obliczenia import etykieta_z_sekcja, oblicz, pola_do_uzupelnienia, widelki, zalozenia_kluczowe
+from ozc.obliczenia import dopisane, dopisz_jak_projektant, etykieta_z_sekcja, oblicz, pola_do_uzupelnienia, widelki
 from ozc.podglad import jedna_strona, liczba_stron, wycinek
 from ozc.pola import POLA, POLA_WEJSCIOWE, SEKCJA_POLA, Pole, Sekcja
 from ozc.raport import lista_adresow, raport_dla_folderu, zapisz_adres
@@ -27,7 +27,7 @@ from ozc.wyglad import fakty, kolumna_statusu, kroki, naglowek, odmiana, podsumo
 KATALOG_ADRESOW = KATALOG_DANYCH / "adresy"
 ZRODLO_CZLOWIEK = "uzupełnione przez człowieka"
 NIEPEWNE_AI = {"protokół – odczyt niepewny", "AI – do sprawdzenia", "wyliczone z audytu"}
-NIEPEWNE = NIEPEWNE_AI | {"założenie domyślne"}
+NIEPEWNE = NIEPEWNE_AI | {"założenie domyślne", ZRODLO_PROJEKTANT}
 OBRAZY = (".jpg", ".jpeg", ".png", ".webp")
 ROWNOLEGLE_ODCZYTY = 4
 BRAK_KLUCZA = ("Skan wymaga odczytu przez AI, a nie ma klucza API — wpisz go w zakładce „Ustawienia” "
@@ -139,6 +139,7 @@ def policz(audyt: dict) -> None:
     if problemy:
         audyt["blad"] = "Popraw dane: " + "; ".join(problemy)
         return
+    audyt["dane"] = dane = dopisz_jak_projektant(dane)  # czego nie ma w audycie, dopisujemy jak projektanci w Purmo
     try:
         audyt["wynik"] = oblicz(dane)
     except BladDanych as e:
@@ -152,7 +153,6 @@ def do_recznego(a: dict) -> tuple[list[str], list[str]]:
     braki = pola_do_uzupelnienia(a["dane"])
     niepewne = [k for k, zr in a["dane"].zrodla.items()
                 if zr in NIEPEWNE_AI and a["dane"].get(k) is not None and k not in braki and k in POLA_WEJSCIOWE]
-    niepewne += [k for k in zalozenia_kluczowe(a["dane"]) if k not in niepewne and k not in braki]
     return braki, niepewne
 
 
@@ -161,17 +161,13 @@ def stopnie(x: float) -> str:
 
 
 def zakres_wyniku(a: dict) -> str | None:
-    """„7,2–10,4” gdy wynik zależy od niepodanego ocieplenia dachu; None, gdy wynik jest jeden."""
-    if a["wynik"] is None or a["zapisano"]:
-        return None
-    w = widelki(a["dane"])
+    """„7,2–10,4”: ile może wynieść wynik, gdy dopisane wartości okażą się inne; None, gdy nic nie dopisano."""
+    w = widelki(a["dane"]) if a["wynik"] else None
     return f"{liczba_pl(w[0] / 1000, 1)}–{liczba_pl(w[1] / 1000, 1)}" if w else None
 
 
 def wynik_w_tabeli(a: dict) -> str:
-    if not a["wynik"]:
-        return "—"
-    return zakres_wyniku(a) or liczba_pl(a["wynik"].phi_HL_kW)
+    return liczba_pl(a["wynik"].phi_HL_kW) if a["wynik"] else "—"
 
 
 def status(a: dict) -> str:
@@ -187,7 +183,10 @@ def status(a: dict) -> str:
     if a["blad"]:
         return "popraw dane"
     n = len(a["wynik"].ostrzezenia)
-    return f"ostrzeżenia: {n}" if n else "gotowe"
+    if n:
+        return f"ostrzeżenia: {n}"
+    n = len(dopisane(a["dane"]))
+    return f"dopisano {n}" if n else "gotowe"
 
 
 def zapisz(a: dict) -> None:
@@ -269,10 +268,11 @@ def stara_wartosc(p: Pole, dane: Dane) -> str:
 def sekcja_do_recznego(a: dict, prefiks: str, braki: list[str], niepewne: list[str]) -> dict[str, str]:
     """Pola, których AI nie odczytało albo odczytało niepewnie — z wycinkiem skanu obok. Zwraca wpisane wartości."""
     wpisane: dict[str, str] = {}
-    kluczowe = zalozenia_kluczowe(a["dane"])
     for tytul, klucze, opis in (
             ("Do uzupełnienia", braki, "Tych danych zabrakło w audycie albo nie udało się ich odczytać — wpisz je."),
-            ("Do potwierdzenia", niepewne, "Te wartości są odczytane niepewnie albo wyliczone z założeniem — porównaj z wycinkiem i popraw.")):
+            ("Do potwierdzenia", niepewne, "Te wartości są odczytane niepewnie albo wyliczone z założeniem — porównaj z wycinkiem i popraw."),
+            ("Dopisane przez program", dopisane(a["dane"]), "Tego nie ma w audycie. Program wpisał to, co projektanci wpisują "
+             "w Purmo w podobnych domach. Jeśli znasz prawdziwą wartość, wpisz ją — wynik będzie dokładniejszy.")):
         if not klucze:
             continue
         sekcja(tytul, opis)
@@ -285,12 +285,6 @@ def sekcja_do_recznego(a: dict, prefiks: str, braki: list[str], niepewne: list[s
                 wpisane[k] = widget(p, a["dane"], prefiks, lewa, etykieta)
                 if a["dane"].uwagi.get(k):
                     lewa.caption(a["dane"].uwagi[k])
-                if k in kluczowe:
-                    lewa.caption("Audyt nie podaje ocieplenia, a od niego najmocniej zależy wynik. Zapytaj audytora "
-                                 "lub właściciela i wpisz grubość (0 = brak ocieplenia). Jeśli się nie da, "
-                                 "program przyjmie typową dla roku budowy.")
-                    lewa.checkbox(f"Nie da się ustalić, przyjmij {kluczowe[k]:g} cm",
-                                  key=f"{prefiks}_{k}_typowe")
                 pokaz_miejsce(a, miejsce_pola(a, k), prawa)
     return wpisane
 
@@ -324,16 +318,9 @@ def formularz(dane: Dane, prefiks: str, pomin: set[str]) -> dict[str, str]:
 def zastosuj(a: dict, wpisane: dict[str, str], potwierdzone: set[str]) -> None:
     """Przenosi wpisy z formularza do danych; pola zmienione lub obejrzane przez człowieka dostają jego źródło."""
     dane = a["dane"].kopia()
-    kluczowe = zalozenia_kluczowe(a["dane"])
+    dopisane_przed = {k: dane.get(k) for k in dopisane(dane)}
     for k, nowa in wpisane.items():
         p = POLA_WEJSCIOWE[k]
-        if not nowa and k in potwierdzone and k in kluczowe:  # człowiek świadomie przyjął wartość typową
-            nowa = tekst(kluczowe[k])
-            dane.uwagi[k] = f"Audyt nie podaje ocieplenia — przyjęto typowe {kluczowe[k]:g} cm"
-            material = k.removesuffix("_grubosc")
-            if dane.get(material) is None:
-                dane.wartosci[material] = wczytaj_konfiguracje()["zalozenia"]["izolacja_stropu_brak"]
-                dane.zrodla[material] = ZRODLO_CZLOWIEK
         if nowa != stara_wartosc(p, a["dane"]) or k in potwierdzone:
             dane.wartosci[k] = nowa or None
             if nowa:
@@ -341,6 +328,8 @@ def zastosuj(a: dict, wpisane: dict[str, str], potwierdzone: set[str]) -> None:
     a["dane"] = dane
     a["zapisano"] = None
     policz(a)
+    if any(a["dane"].zrodla.get(k) == ZRODLO_PROJEKTANT and a["dane"].get(k) != v for k, v in dopisane_przed.items()):
+        a["odswiezenie"] = a.get("odswiezenie", 0) + 1  # np. po zmianie roku budowy — pola mają pokazać nowe wartości
 
 
 def sprawdzanie(a: dict, i: int) -> None:
@@ -351,16 +340,17 @@ def sprawdzanie(a: dict, i: int) -> None:
     if a["wynik"]:
         w = a["wynik"]
         zakres = zakres_wyniku(a)
-        with st.container(border=True, key="wynik_wstepny" if zakres else "wynik_gotowy"):
+        with st.container(border=True, key="wynik_gotowy"):
             lewa, prawa = st.columns([2, 3], vertical_alignment="center")
-            lewa.metric("Wynik wstępny" if zakres else "Projektowe obciążenie cieplne",
-                        f"{zakres or liczba_pl(w.phi_HL_kW)} kW")
+            lewa.metric("Projektowe obciążenie cieplne", f"{liczba_pl(w.phi_HL_kW)} kW")
             with prawa:
-                if zakres:
-                    st.markdown("Audyt nie podaje ocieplenia dachu lub stropu. Dokładny wynik będzie po wpisaniu grubości.")
-                fakty(([] if zakres else [("Na m²", f"{w.phi_HL / w.pow_ogrzewana:.0f} W/m²")])
-                      + [("Powierzchnia ogrzewana", f"{w.pow_ogrzewana:.0f} m²"), ("Kubatura", f"{w.kubatura:.0f} m³"),
-                         ("Strefa", f"{a['dane'].get('strefa')} ({stopnie(w.theta_e)} °C)")])
+                fakty([("Na m²", f"{w.phi_HL / w.pow_ogrzewana:.0f} W/m²"),
+                       ("Powierzchnia ogrzewana", f"{w.pow_ogrzewana:.0f} m²"), ("Kubatura", f"{w.kubatura:.0f} m³"),
+                       ("Strefa", f"{a['dane'].get('strefa')} ({stopnie(w.theta_e)} °C)")])
+            if zakres:
+                ile = odmiana(len(dopisane(a["dane"])), "wartość", "wartości", "wartości")
+                st.caption(f"Program dopisał {ile} spoza audytu. Prawdziwy "
+                           f"wynik zwykle mieści się w granicach {zakres} kW.")
         if a["wynik"].ostrzezenia:
             st.warning("**Do sprawdzenia:**\n\n" + "\n".join(f"- {o}" for o in a["wynik"].ostrzezenia))
     elif not braki and a["blad"]:
@@ -371,9 +361,9 @@ def sprawdzanie(a: dict, i: int) -> None:
     if luzne:
         st.warning("**Pytania do audytora:**\n\n" + "\n".join(f"- {p.tekst}" for p in luzne))
 
-    prefiks = f"{ss.get('wersja', 0)}_{a['id']}"
+    prefiks = f"{ss.get('wersja', 0)}_{a['id']}_{a.get('odswiezenie', 0)}"
     wpisane = sekcja_do_recznego(a, prefiks, braki, niepewne)
-    if not braki and not niepewne:
+    if not braki and not niepewne and not dopisane(a["dane"]):
         st.success("Wszystkie dane są odczytane albo potwierdzone.")
 
     if a.get("przez_ai") and not a.get("dokladny") and not a["zapisano"]:
@@ -397,7 +387,7 @@ def sprawdzanie(a: dict, i: int) -> None:
             nr = st.number_input("Strona", 1, n, 1, key=f"strona_{prefiks}")
             st.image(_strona(a["id"], nr, a["pliki"]), width="stretch")
     with st.expander("Wszystkie dane audytu"):
-        wpisane |= formularz(a["dane"], prefiks, pomin=set(braki) | set(niepewne))
+        wpisane |= formularz(a["dane"], prefiks, pomin=set(braki) | set(niepewne) | set(dopisane(a["dane"])))
 
     with st.container(key="akcje"):
         if "blad_zatwierdzenia" in ss:
@@ -411,13 +401,6 @@ def sprawdzanie(a: dict, i: int) -> None:
                                  help="Pokazuje wynik po zmianach, bez zapisywania raportu.")
             st.caption("Zatwierdzenie przyjmuje też wartości do potwierdzenia i otwiera następny audyt.")
     if zatwierdz:
-        nieustalone = [k for k in zalozenia_kluczowe(a["dane"])
-                       if not wpisane.get(k) and not ss.get(f"{prefiks}_{k}_typowe")]
-        if nieustalone:  # bez tego wynik byłby zgadywaniem
-            ss.blad_zatwierdzenia = ("Nie zapisano — wpisz grubość ocieplenia albo zaznacz, że nie da się jej ustalić: "
-                                     + ", ".join(etykieta_z_sekcja(k) for k in nieustalone))
-            zastosuj(a, wpisane, potwierdzone=set())
-            st.rerun()
         zastosuj(a, wpisane, potwierdzone=set(niepewne))
         braki_po, _ = do_recznego(a)
         if braki_po:
@@ -469,7 +452,8 @@ def strona_audyty() -> None:
         kroki([
             ("Wrzuć pliki", "Komputerowe audyty program czyta od razu. Skany odręczne czyta AI i pokazuje, "
                             "skąd wzięła każdą wartość."),
-            ("Sprawdź wątpliwe pola", "Widzisz tylko to, czego brakuje albo co jest szacunkiem, a obok wycinek audytu."),
+            ("Sprawdź wątpliwe pola", "Czego nie ma w audycie, program dopisuje tak, jak projektanci w Purmo, i to oznacza. "
+                                      "Możesz to poprawić."),
             ("Zatwierdź", "Program liczy OZC, zapisuje raport Word i PDF i otwiera następny audyt."),
         ])
         return
@@ -722,8 +706,9 @@ def strona_ustawienia() -> None:
         st.markdown("""
 - Komputerowe audyty FlexiPower program czyta sam; skany protokołów odręcznych (stare i nowe wersje formularza)
   czyta AI i przy każdej wartości wskazuje miejsce w dokumencie. Czego nie odczytano albo co jest szacunkiem,
-  program pokazuje w sekcji „Do uzupełnienia / Do potwierdzenia” z wycinkiem dokumentu — wystarczy wpisać
-  lub poprawić i kliknąć „Zatwierdź i zapisz raport”.
+  program pokazuje z wycinkiem dokumentu — wystarczy wpisać lub poprawić i kliknąć „Zatwierdź i zapisz raport”.
+- Czego w ogóle nie ma w audycie (np. ocieplenia dachu), program dopisuje tak, jak projektanci w Purmo: typową
+  wartość dla wieku domu. Widać to w sekcji „Dopisane przez program” i w raporcie. Wymiarów domu i strefy nie zgaduje.
 - Obliczenia: PN-EN 12831:2006 dla całego budynku; grunt wg PN-EN ISO 13370. Bryła domu powstaje tak samo, jak
   rysują ją projektanci w Purmo OZC 6.7. Te same dane dają ten sam wynik: na 44 domach średnia różnica to 0,2%.
 - Większa różnica oznacza, że w Purmo wpisano coś innego niż w audycie albo dom ma nieregularny obrys. Wtedy

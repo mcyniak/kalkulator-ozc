@@ -25,7 +25,8 @@ from docx.shared import Inches, Pt, RGBColor  # noqa: E402
 
 from .dane import Dane  # noqa: E402
 from .konfiguracja import KATALOG_PROJEKTU, wczytaj_konfiguracje  # noqa: E402
-from .obliczenia import Wynik  # noqa: E402
+from .obliczenia import Wynik, dopisane, dopisz_jak_projektant, etykieta_z_sekcja  # noqa: E402
+from .pola import POLA_WEJSCIOWE  # noqa: E402
 
 LOGO = KATALOG_PROJEKTU / "assets" / "logo_flexipower.png"
 FIRMA = "FLEXIPOWER GROUP"
@@ -225,6 +226,17 @@ def utworz_docx(dane: Dane, w: Wynik, sciezka: Path, kiedy: datetime) -> Path:
     for kom in t.rows[0].cells:
         for r in kom.paragraphs[0].runs:
             r.bold = True
+
+    przyjete = dopisane(dane)
+    if przyjete:
+        pelne = dopisz_jak_projektant(dane)
+        doc.add_heading("WARTOŚCI PRZYJĘTE", level=1)
+        doc.add_paragraph("Audyt nie podaje poniższych danych. Przyjęto wartości typowe:")
+        for k in przyjete:
+            pole = POLA_WEJSCIOWE[k]
+            v = pelne.get(k)
+            tekst = f"{v:g}".replace(".", ",") if isinstance(v, (int, float)) else str(v)
+            doc.add_paragraph(f"• {etykieta_z_sekcja(k)}: {tekst} {pole.jednostka}".rstrip())
 
     doc.add_heading("NORMY I REFERENCJE", level=1)
     for norma in ("PN-EN 12831:2006 - Instalacje ogrzewcze w budynkach - Metoda obliczania projektowego "

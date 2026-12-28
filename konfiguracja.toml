@@ -287,13 +287,31 @@ podloga_izolacja = "Styropian EPS"
 dach_izolacja = "Wełna mineralna"
 woda_gruntowa_plytko = "Nie"
 okna_dachowe = 0
-# Ocieplenie stropu pod strychem / dachu, gdy audyt go nie podaje. To tylko PODPOWIEDŹ: bez potwierdzenia przez
-# człowieka wynik jest „wstępny”, a program pokazuje widełki. Wartości = mediana tego, co projektanci wpisali w Purmo
-# w domach, w których audyt naprawdę nie podaje izolacji (5–15 cm).
-izolacja_stropu_brak = "Wełna mineralna"
-izolacja_stropu_brak_lata = [0, 2006]     # od roku
-izolacja_stropu_brak_cm   = [10.0, 15.0]
-izolacja_stropu_widelki_cm = [5.0, 25.0]        # zakres do pokazania niepewności wyniku
+
+# -----------------------------------------------------------------------------
+# Czego nie ma w audycie, to program dopisuje tak, jak projektanci w Purmo. Wartości = mediany z ich projektów
+# w podziale na wiek domu. Każda jest oznaczona „dopisane jak w Purmo” i trafia do raportu; `zakres` służy tylko
+# do pokazania, o ile wynik może się zmienić.
+# -----------------------------------------------------------------------------
+[dopisywanie]
+lata = [0, 1990, 2006]                          # od roku; bez roku budowy — pierwsza kolumna
+sciana_material = "Cegła dziurawka"             # z grubościami poniżej daje U 0,31 (starsze) i 0,23 (od 2006), jak mediany
+sciana_grubosc = [34.0, 34.0, 25.0]             # cm muru
+sciana_ocieplenie = "Styropian EPS"
+sciana_ocieplenie_grubosc = [10.0, 8.0, 15.0]   # cm
+podloga_izolacja_grubosc = [0.0, 5.0, 10.0]     # cm
+strop_konstrukcja = "Drewniany"
+dach_izolacja = "Wełna mineralna"               # dach nad poddaszem i strop pod strychem
+dach_izolacja_grubosc = [10.0, 10.0, 15.0]      # cm; tylko domy, w których audyt nie podaje ocieplenia
+okna_udzial = 0.13                              # powierzchnia okien / powierzchnia ogrzewana
+drzwi_ilosc = 1
+
+[dopisywanie.zakres]
+sciana_ocieplenie_grubosc = [5.0, 20.0]
+podloga_izolacja_grubosc = [0.0, 20.0]
+dach_izolacja_grubosc = [5.0, 30.0]
+okna_udzial = [0.05, 0.25]
+drzwi_ilosc = [1, 4]
 
 
 # -----------------------------------------------------------------------------
@@ -444,4 +462,4 @@ oslonienie    = ["Brak", "Średnie", "Dobre"]
 paliwo        = ["Węgiel", "Ekogroszek", "Drewno", "Pellet", "Paliwo stałe (nieokreślone)", "Gaz ziemny", "Olej", "Prąd", "Inne"]
 jednostka     = ["t/rok", "mp/rok", "m3/rok", "l/rok", "kWh/rok"]
 instalacja    = ["Grzejnikowa", "Płaszczyznowa", "Mieszana"]
-zrodlo        = ["protokół", "protokół – odczyt niepewny", "przeliczone z audytu", "wyliczone z audytu", "założenie domyślne", "uzupełnione przez człowieka", "AI – do sprawdzenia"]
+zrodlo        = ["protokół", "protokół – odczyt niepewny", "przeliczone z audytu", "wyliczone z audytu", "założenie domyślne", "dopisane jak w Purmo", "uzupełnione przez człowieka", "AI – do sprawdzenia"]

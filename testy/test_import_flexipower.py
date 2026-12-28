@@ -5,7 +5,7 @@ import pytest
 
 from ozc.dane import normalizuj
 from ozc.import_flexipower import _okna_w_kategorie, interpretuj, oczysc, parsuj_tekst
-from ozc.obliczenia import oblicz, pola_do_uzupelnienia, zalozenia_kluczowe
+from ozc.obliczenia import dopisane, dopisz_jak_projektant, oblicz, pola_do_uzupelnienia
 
 TEKST = oczysc((Path(__file__).parent / "dane" / "audyt_flexipower.txt").read_text(encoding="utf-8"))
 
@@ -51,11 +51,12 @@ def test_suma_pol_elewacji(wynik):
     assert wynik.dane.get("sciany_pow_elewacji") == round(5.6 * (2 * 11 + 2 * 10))
 
 
-def test_strop_bez_izolacji_jest_do_potwierdzenia(wynik):
+def test_strop_bez_izolacji_dostaje_wartosc_projektanta(wynik):
     d = wynik.dane
     assert d.get("strop_konstrukcja") == "Żelbetowy monolityczny" and d.get("strop_grubosc") == 9
     assert d.get("strop_U_reczne") is None
-    assert "strop_izolacja_grubosc" in zalozenia_kluczowe(d)
+    assert dopisane(d) == ["strop_izolacja_grubosc"]
+    assert dopisz_jak_projektant(d).get("strop_izolacja_grubosc") == 10  # dom z 2004 r.
     assert any("izolacji stropu" in p.tekst for p in wynik.pytania)
 
 
@@ -140,10 +141,10 @@ def test_same_okna_bez_powierzchni_to_pytanie_do_czlowieka():
     assert "1 okien/drzwi balkonowych (w tym 1 bez powierzchni)" in w.podsumowanie
 
 
-def test_brak_drzwi_w_audycie_daje_jedne_typowe_do_potwierdzenia():
+def test_brak_drzwi_w_audycie_daje_jedne_typowe():
     t = "\n".join(l for l in TEKST.splitlines() if "Drzwi" not in l)
     d, _ = normalizuj(interpretuj(parsuj_tekst(t)).dane)
-    assert d.get("drzwi_ilosc") == 1 and d.zrodla["drzwi_ilosc"] == "wyliczone z audytu"
+    assert d.get("drzwi_ilosc") == 1 and d.zrodla["drzwi_ilosc"] == "dopisane jak w Purmo"
     assert pola_do_uzupelnienia(d) == ["strefa"]
 
 
@@ -156,14 +157,17 @@ def test_welna_szklana_w_stropie_to_izolacja():
 
 # --- wnioski z porównania z projektami Purmo (12.2026) ---------------------------------------
 
-def test_sciana_z_samego_tynku_wymaga_uzupelnienia():
+def test_sciana_z_samego_tynku_dostaje_typowy_mur():
     t = TEKST
     for w in (" Warstwa 2: Cegła dziurawka — grubość 18 cm\n", " Warstwa 3: Styropian — grubość 4 cm\n",
               " Warstwa 4: Cegła dziurawka — grubość 18 cm\n"):
         t = t.replace(w, "")
     w = interpretuj(parsuj_tekst(t))
     assert w.dane.get("sciana_U_reczne") is None  # dawniej U = 5,14 i 27 kW zamiast 8,5 kW
-    assert {"sciana_material", "sciana_grubosc"} <= set(pola_do_uzupelnienia(w.dane))
+    assert {"sciana_material", "sciana_grubosc"} <= set(dopisane(w.dane))
+    d = dopisz_jak_projektant(w.dane)
+    d.wartosci["strefa"] = "II"
+    assert 0.25 < oblicz(d).U["sciana"] < 0.45
     assert any("nie podaje muru" in p.tekst for p in w.pytania)
 
 
@@ -181,7 +185,7 @@ def test_wylewka_na_stropie_ogrzewanym_to_strop_miedzy_pietrami():
                       " Warstwa 2: Wylewka betonowa — grubość 8 cm")
     w = interpretuj(parsuj_tekst(t))
     assert w.dane.get("dach_U_reczne") is None and w.dane.get("strop_U_reczne") is None
-    assert zalozenia_kluczowe(w.dane)  # ocieplenie dachu musi potwierdzić człowiek
+    assert dopisane(w.dane) == ["dach_izolacja_grubosc"]
     assert any("ocieplenia dachu" in p.tekst for p in w.pytania)
 
 
@@ -223,7 +227,7 @@ def test_poddasze_ogrzewane_i_grubosc_izolacji_dachu():
     d = _z_polami("Poddasze ogrzewane tak", "Dach ocieplony tak", "Grubość izolacji dachu 25", "Kąt dachu 45").dane
     assert d.get("poddasze_uzytkowe") == "Tak" and d.zrodla["poddasze_uzytkowe"] == "protokół"
     assert d.get("dach_U_reczne") == pytest.approx(1 / (0.14 + 0.25 / 0.04), abs=1e-3)
-    assert zalozenia_kluczowe(d) == {}  # nic nie jest zgadywane
+    assert dopisane(d) == []  # nic nie jest zgadywane
 
 
 def test_poddasze_nieogrzewane_nie_dodaje_kondygnacji():
@@ -233,7 +237,7 @@ def test_poddasze_nieogrzewane_nie_dodaje_kondygnacji():
 
 def test_nieocieplony_dach_wymaga_potwierdzenia():
     w = _z_polami("Poddasze ogrzewane tak", "Dach ocieplony nie")
-    assert "dach_izolacja_grubosc" in zalozenia_kluczowe(w.dane)
+    assert w.dane.get("dach_izolacja_grubosc") == 5 and w.dane.zrodla["dach_izolacja_grubosc"] == "wyliczone z audytu"
     assert any("nie jest ocieplony" in p.tekst for p in w.pytania)
 
 

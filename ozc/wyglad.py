@@ -50,9 +50,8 @@ span:has(+ [data-testid="stFileUploaderDropzoneInstructions"]) button p::after {
 [data-testid="stFileUploaderDropzoneInstructions"] span::after {content: "albo przeciągnij je tutaj"; font-size: .92rem; color: var(--tekst2);}
 
 /* Wynik audytu */
-.st-key-wynik_gotowy, .st-key-wynik_wstepny {padding: 1.1rem 1.3rem !important;}
+.st-key-wynik_gotowy {padding: 1.1rem 1.3rem !important;}
 .st-key-wynik_gotowy {background: #F4F5F7;}
-.st-key-wynik_wstepny {background: #FFF5DC; border-color: #EBD49A !important;}
 [data-testid="stMetricValue"] {font-size: 2.3rem; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.2;}
 .ozc-fakty {display: grid; grid-template-columns: repeat(var(--kolumny), 1fr); gap: .7rem 1.4rem; margin: 0 0 1rem 0;}
 .ozc-fakty dt {font-size: .84rem; color: #545C67; font-weight: 400;}
@@ -80,7 +79,7 @@ span:has(+ [data-testid="stFileUploaderDropzoneInstructions"]) button p::after {
 KOLORY_STATUSOW = (
     ("zapisano", "green"), ("gotowe", "green"), ("w porządku", "green"),
     ("potwierdź", "orange"), ("sprawdź", "orange"), ("uzupełnij", "orange"), ("ostrzeżenia", "orange"),
-    ("potrzebny klucz", "blue"), ("błąd", "red"), ("popraw", "red"),
+    ("dopisano", "blue"), ("potrzebny klucz", "blue"), ("błąd", "red"), ("popraw", "red"),
 )
 
 

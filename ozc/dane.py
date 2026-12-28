@@ -10,6 +10,7 @@ from .konfiguracja import wczytaj_konfiguracje
 from .pola import POLA_WEJSCIOWE, Pole
 
 ZRODLO_DOMYSLNE = "założenie domyślne"
+ZRODLO_PROJEKTANT = "dopisane jak w Purmo"  # brak w audycie — typowa wartość z projektów, zawsze jawna
 
 
 class BladDanych(ValueError):
