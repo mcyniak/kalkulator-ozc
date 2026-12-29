@@ -66,3 +66,9 @@ def test_odczyt_ai_przez_most(most, monkeypatch):
 def test_skan_bez_klucza_czeka(most):
     [n] = most.dodaj([["skan.png", b"x"]], None, False)
     assert n["tryb"] == "bez_klucza" and most.lista()[0]["status"] == "potrzebny klucz API"
+
+
+def test_bez_zakresu_gdy_dopisana_wartosc_nic_nie_zmienia(z_audytem):
+    assert z_audytem.szczegoly(1)["wynik"]["zakres"]
+    s = z_audytem.zmien(1, "strop_izolacja_grubosc", "20")  # zostaje dopisany sam materiał
+    assert s["dopisane"] and s["wynik"]["zakres"] is None

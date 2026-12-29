@@ -108,9 +108,12 @@ def stopnie(x: float) -> str:
 
 
 def zakres_wyniku(a: dict) -> str | None:
-    """„7,2–10,4”: ile może wynieść wynik, gdy dopisane wartości okażą się inne; None, gdy nic nie dopisano."""
+    """„7,2–10,4”: ile może wynieść wynik, gdy dopisane wartości okażą się inne; None, gdy to nic nie zmienia."""
     w = widelki(a["dane"]) if a["wynik"] else None
-    return f"{liczba_pl(w[0] / 1000, 1)}–{liczba_pl(w[1] / 1000, 1)}" if w else None
+    if not w:
+        return None
+    od, do = (liczba_pl(x / 1000, 1) for x in w)
+    return f"{od}–{do}" if od != do else None
 
 
 def wynik_w_tabeli(a: dict) -> str:
