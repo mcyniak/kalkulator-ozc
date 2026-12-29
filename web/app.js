@@ -172,7 +172,7 @@ function rysujListe() {
       el('div.boczny-dol', {}, przycisk('', 'drugi.szeroki', zapiszGotowe, null, { id: 'zapisz-gotowe' }),
         strefaPlikow($('#pliki'), dodajPliki, 'Dodaj audyty', null, true), wyborStrefy()));
   }
-  const gotowe = lista.filter(a => a.status === 'gotowe').length;
+  const gotowe = lista.filter(a => /^(gotowe|dopisano)/.test(a.status)).length; // tak samo jak gotowe() w most.py
   b.querySelector('h2').textContent = odmiana(lista.length, 'audyt', 'audyty', 'audytów');
   $('#zapisz-gotowe').textContent = `Zapisz gotowe (${gotowe})`;
   $('#zapisz-gotowe').hidden = !gotowe;
@@ -205,9 +205,9 @@ async function otworzAudyt(nr) {
 }
 
 const GRUPY = [
-  ['braki', 'Do uzupełnienia', 'Tych danych nie ma w audycie albo nie udało się ich odczytać. Wpisz je, żeby policzyć wynik.'],
-  ['niepewne', 'Do potwierdzenia', 'Odczytane niepewnie albo wyliczone. Porównaj z dokumentem i popraw, jeśli trzeba.'],
-  ['dopisane', 'Dopisane przez program', 'Tego nie ma w audycie. Program wpisał typowe wartości jak projektanci w Purmo. Znasz prawdziwą? Wpisz ją, wynik będzie dokładniejszy.']
+  ['braki', 'Do uzupełnienia', 'Bez tych danych nie da się policzyć wyniku. Poszukaj ich w dokumencie. Jeśli ich tam nie ma, zapytaj audytora.'],
+  ['niepewne', 'Do potwierdzenia', 'Odczytane niepewnie albo wyliczone. Porównaj z dokumentem. Jeśli się zgadza, niczego nie zmieniaj.'],
+  ['dopisane', 'Dopisane przez program', 'Tego nie ma w audycie. Program przyjął typowe wartości jak projektanci w Purmo i zaznaczy to w raporcie. Nie musisz nic wpisywać.']
 ];
 
 function rysujAudyt() {
@@ -257,7 +257,7 @@ function uaktualnij() {
     `Wynik pojawi się po uzupełnieniu: ${odmiana(a.braki.length, 'pole', 'pola', 'pól')}.` : a.blad)));
   $('#a-uwagi').replaceChildren(...[
     w?.ostrzezenia.length > 0 && ramka('Do sprawdzenia', w.ostrzezenia),
-    a.pytania.length > 0 && ramka('Pytania do audytora', a.pytania),
+    a.pytania.length > 0 && pytaniaDoAudytora(a),
     a.podsumowanie && el('p.drobny', {}, a.podsumowanie)].filter(Boolean));
   for (const [g] of GRUPY) {
     const sekcja = $(`#g-${g}`), juz = Object.values(uklad).flat(), karty = sekcja.querySelector('.karty');
@@ -272,8 +272,18 @@ function uaktualnij() {
   $('#a-stan').textContent = a.zapisano ? 'Zapisano. Raport jest w „Zapisanych adresach”.' :
     a.braki.length ? `Zostało ${zostalo}.` :
     a.niepewne.length ? 'Zatwierdzenie potwierdza też wartości odczytane niepewnie.' :
+    a.dopisane.length ? 'Możesz zatwierdzić. Dopisane wartości będą wymienione w raporcie.' :
     w ? 'Wszystkie dane są gotowe.' : a.blad || '';
   $('#zatwierdz').lastChild.textContent = a.zapisano ? 'Zapisz ponownie' : 'Zatwierdź i zapisz raport';
+}
+function pytaniaDoAudytora(a) {
+  return el('section.pytania', { 'aria-label': 'Pytania do audytora' }, el('div', {}, el('strong', {}, 'Pytania do audytora'),
+    el('p.drobny', {}, a.wynik ? 'Raport możesz zapisać bez czekania. Z odpowiedzią wynik będzie dokładniejszy.' : 'Bez odpowiedzi nie da się policzyć wyniku.'),
+    el('ul', {}, a.pytania.map(p => el('li', {}, p)))),
+  przycisk('Skopiuj wiadomość', 'drugi.maly', async () => {
+    try { await navigator.clipboard.writeText(a.wiadomosc); komunikat('Skopiowano. Wklej wiadomość do audytora.'); }
+    catch { komunikat('Przeglądarka nie pozwoliła skopiować. Zaznacz pytania i skopiuj je ręcznie.', true); }
+  }));
 }
 function kartaWyniku(w) {
   const fakty = [['Na metr', `${w.na_m2} W/m²`], ['Powierzchnia ogrzewana', `${w.pow} m²`],

@@ -181,11 +181,67 @@ def szczegoly(nr: int) -> dict:
             "kroki": w.kroki}
     return baza | {
         "podsumowanie": a["podsumowanie"], "przez_ai": bool(a.get("przez_ai")), "dokladny": bool(a.get("dokladny")),
-        "pytania": [p.tekst for p in a["pytania"] if not p.klucze],
+        "pytania": pytania_do_audytora(a), "wiadomosc": wiadomosc(a),
         "braki": braki, "niepewne": niepewne, "dopisane": dop,
         "wartosci": {k: partia.stara_wartosc(p, d) for k, p in POLA_WEJSCIOWE.items()},
         "zrodla": {k: z for k, z in d.zrodla.items() if d.get(k) is not None}, "uwagi": d.uwagi,
         "miejsca": [k for k in POLA_WEJSCIOWE if a["pliki"] and partia.miejsce_pola(a, k)]}
+
+
+# Osoba licząca OZC nie była w domu — o to, czego nie ma w dokumencie, może tylko zapytać audytora.
+# Pierwszy pasujący początek klucza wygrywa; None = audytor tego nie wie albo nie ma to znaczenia dla wyniku.
+PYTANIA_O_POLA = (
+    ("strefa", None), ("t_int", None), ("strop_konstrukcja", None), ("strop_grubosc", None),
+    ("strop_", "Czym i na ile cm jest ocieplony strop pod strychem? Jeśli nie jest, proszę napisać „brak”."),
+    ("dach_", "Czym i na ile cm jest ocieplony dach nad poddaszem? Jeśli nie jest, proszę napisać „brak”."),
+    ("sciana_ocieplenie", "Czym i na ile cm są ocieplone ściany? Jeśli nie są, proszę napisać „brak”."),
+    ("sciana_", "Z czego są ściany i ile mają cm bez ocieplenia?"),
+    ("podloga_", "Czym i na ile cm jest ocieplona podłoga na gruncie? Jeśli nie jest, proszę napisać „brak”."),
+    ("piwn_strop_", "Z czego jest strop nad piwnicą oraz czym i na ile cm jest ocieplony?"),
+    ("fund_", "Z czego są ściany piwnicy, ile mają cm i czym są ocieplone?"),
+    ("h_piwnicy", "Jaka jest wysokość piwnicy?"),
+    ("okna_U_reczne", "Z którego roku są okna i ile mają szyb?"), ("okna_typ", "Z którego roku są okna i ile mają szyb?"),
+    ("okna_rok", "Z którego roku są okna i ile mają szyb?"),
+    ("okna_", "Ile jest okien i jakie mają wymiary?"), ("pow_okna_", "Ile jest okien i jakie mają wymiary?"),
+    ("drzwi_U_reczne", "Z którego roku są drzwi zewnętrzne?"), ("drzwi_rok", "Z którego roku są drzwi zewnętrzne?"),
+    ("drzwi_", "Ile jest drzwi zewnętrznych (z bramą garażową) i jakie mają wymiary?"),
+    ("dl_budynku", "Jaką długość i szerokość ma dom z zewnątrz?"), ("szer_budynku", "Jaką długość i szerokość ma dom z zewnątrz?"),
+    ("pole_zabudowy", "Jaką długość mają z zewnątrz wszystkie ściany domu?"), ("obwod", "Jaką długość mają z zewnątrz wszystkie ściany domu?"),
+)
+PYTANIA_O_OSTRZEZENIA = (
+    ("Powierzchnia ogrzewana z obrysu", "Wymiary domu nie zgadzają się z powierzchnią ogrzewaną. Jaka jest długość, szerokość, "
+                                        "liczba ogrzewanych pięter i powierzchnia ogrzewana?"),
+    ("Ściany z obrysu", "Wymiary ścian nie zgadzają się z wymiarami domu. Jaka jest długość i szerokość domu oraz liczba pięter?"),
+    ("Okna to", "Czy w audycie są wszystkie okna i dobre wymiary? Ile ich jest i jakie są duże?"),
+    ("Ściana o U", "Z audytu wynika, że ściany prawie nie mają ocieplenia. Czy tak jest?"),
+    ("Strop pod strychem bez ocieplenia", "Z audytu wynika, że strop pod strychem nie ma ocieplenia. Czy tak jest?"),
+    ("Dach skośny bez ocieplenia", "Z audytu wynika, że dach nad poddaszem nie ma ocieplenia. Czy tak jest?"),
+    ("Stropodach bez ocieplenia", "Z audytu wynika, że płaski dach nie ma ocieplenia. Czy tak jest?"),
+)
+
+
+def pytania_do_audytora(a: dict) -> list[str]:
+    d = a["dane"]
+    braki, niepewne = partia.do_recznego(a)
+    dop = [k for k in dopisane(d) if d.get(f"{k}_grubosc") is None]  # sam materiał przy znanej grubości prawie nic nie zmienia
+    pytania = [p.tekst for p in a["pytania"] if not p.klucze]
+    for k in braki + dop:
+        pasujace = [t for poczatek, t in PYTANIA_O_POLA if k.startswith(poczatek)]
+        pytania.append(pasujace[0] if pasujace else f"Proszę podać: {etykieta_z_sekcja(k)}.")
+    if "dach_izolacja_grubosc" in niepewne and not a.get("przez_ai"):
+        pytania.append("Z audytu wynika, że dach nad poddaszem nie ma ocieplenia. Czy tak jest?")
+    for o in a["wynik"].ostrzezenia if a["wynik"] else []:
+        pytania += [t for poczatek, t in PYTANIA_O_OSTRZEZENIA if o.startswith(poczatek)]
+    return [p for p in dict.fromkeys(pytania) if p]
+
+
+def wiadomosc(a: dict) -> str:
+    """Gotowy tekst do wysłania audytorowi (SMS, e-mail, komunikator); pusty, gdy nie ma o co pytać."""
+    p = pytania_do_audytora(a)
+    if not p:
+        return ""
+    return "\n".join([f"Dzień dobry, potrzebuję informacji do audytu: {partia.nazwa_audytu(a)}.",
+                      *(f"{i}. {t}" for i, t in enumerate(p, start=1)), "Wystarczy krótka odpowiedź. Dziękuję."])
 
 
 def zmien(nr: int, klucz: str, wartosc: str) -> dict:
@@ -214,7 +270,8 @@ def zatwierdz(nr: int) -> str | None:
 
 
 def gotowe() -> list[int]:
-    return [nr for nr, a in audyty.items() if not a["czyta"] and partia.status(a) == "gotowe"]
+    """Audyty, w których człowiek nie ma nic do zrobienia — także te z wartościami dopisanymi przez program."""
+    return [nr for nr, a in audyty.items() if not a["czyta"] and partia.status(a).startswith(("gotowe", "dopisano"))]
 
 
 def nastepny(nr: int) -> int | None:

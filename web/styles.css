@@ -188,6 +188,9 @@ td .rzad { flex-wrap: nowrap; gap: 6px; }
 #a-uwagi { display: flex; flex-direction: column; gap: 12px; }
 #a-uwagi:empty { display: none; }
 .ramka { display: flex; gap: 12px; padding: 14px 16px; border-radius: var(--r-m); background: var(--uwaga-tlo); }
+.pytania { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px 20px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--linia-mocna); border-radius: var(--r-m); background: var(--powierzchnia); }
+.pytania > div { flex: 1 1 320px; }
+.pytania ul { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 14px; }
 .ramka svg { color: var(--uwaga); margin-top: 2px; }
 .ramka ul { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 

@@ -63,6 +63,26 @@ def test_odczyt_ai_przez_most(most, monkeypatch):
     assert most.audyty[n["nr"]]["dane"].get("adres") == "Polna 1"
 
 
+def test_pytania_do_audytora_i_zapis_bez_zgadywania(z_audytem):
+    s = z_audytem.szczegoly(1)
+    assert s["dopisane"] and "strop pod strychem" in s["wiadomosc"] and s["adres"] in s["wiadomosc"]
+    assert z_audytem.zmien(1, "strop_izolacja_grubosc", "20")["pytania"] == []  # odpowiedź wpisana — nie ma o co pytać
+    s = z_audytem.zmien(1, "strefa", "")
+    assert s["braki"] == ["strefa"] and not s["wiadomosc"]  # strefy audytor nie zna, wybiera się ją dla gminy
+
+
+def test_kazde_pytanie_ma_istniejace_pole(most):
+    for poczatek, _ in most.PYTANIA_O_POLA:
+        assert any(k.startswith(poczatek) for k in most.POLA_WEJSCIOWE), poczatek
+
+
+def test_dopisane_nie_blokuja_zapisu_gotowych(z_audytem):
+    z_audytem.zatwierdz(1)
+    a = z_audytem.audyty[1]
+    a["wynik"].ostrzezenia.clear()
+    assert z_audytem.partia.status(a).startswith("dopisano") and z_audytem.gotowe() == [1]
+
+
 def test_skan_bez_klucza_czeka(most):
     [n] = most.dodaj([["skan.png", b"x"]], None, False)
     assert n["tryb"] == "bez_klucza" and most.lista()[0]["status"] == "potrzebny klucz API"
