@@ -92,3 +92,25 @@ def test_bez_zakresu_gdy_dopisana_wartosc_nic_nie_zmienia(z_audytem):
     assert z_audytem.szczegoly(1)["wynik"]["zakres"]
     s = z_audytem.zmien(1, "strop_izolacja_grubosc", "20")  # zostaje dopisany sam materiał
     assert s["dopisane"] and s["wynik"]["zakres"] is None
+
+
+def _audyty_z_gminy(most, z, gminy):
+    for nr, g in enumerate(gminy, start=1):
+        a = most.partia.nieodczytany(f"{nr}.pdf", [])
+        a.update(z, dane=z["dane"].kopia(), zapisano=None)
+        a["dane"].wartosci.update(gmina=g, strefa=None)
+        a["dane"].zrodla.pop("strefa", None)
+        most._gotowy(nr, a)
+
+
+def test_strefa_potwierdzana_raz_dla_gminy(z_audytem):
+    m = z_audytem
+    _audyty_z_gminy(m, m.audyty[1], ["STRZAŁKOWO", "Strzałkowo", "BABIAK", "BABIAK"])
+    assert [(s["gmina"], s["strefa"], s["pewna"], s["ile"]) for s in m.strefy()] == [("Strzałkowo", "II", True, 2), ("Babiak", "II", False, 2)]
+    assert "strefa" in m.szczegoly(1)["niepewne"] and m.szczegoly(1)["wynik"]
+    m.potwierdz_strefy()
+    assert "strefa" not in m.szczegoly(1)["niepewne"] + m.szczegoly(2)["niepewne"]
+    assert [s["gmina"] for s in m.strefy()] == ["Babiak"]  # przy granicy stref człowiek decyduje sam
+    m.zmien(3, "strefa", "III")
+    assert m.szczegoly(4)["wartosci"]["strefa"] == "III" and not m.strefy()
+    json.dumps(m.strefy())

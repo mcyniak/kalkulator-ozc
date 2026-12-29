@@ -21,6 +21,7 @@ from ozc.konfiguracja import wczytaj_konfiguracje
 from ozc.obliczenia import dopisane, etykieta_z_sekcja
 from ozc.podglad import jedna_strona, liczba_stron, wycinek
 from ozc.pola import POLA, POLA_WEJSCIOWE, SEKCJA_POLA, Sekcja
+from ozc.strefy import nazwa_gminy, podpowiedz
 
 audyty: dict[int, dict] = {}   # numer nadawany przy dodaniu — nie zmienia się po usunięciu innych audytów
 _numer = 0
@@ -143,6 +144,54 @@ def do_ponowienia(nr: int) -> bool:
     return audyty[nr]["dane"] is None and not audyty[nr]["czyta"]
 
 
+# ---------------------------------------------------------------------------
+# Strefa klimatyczna: jedna gmina = jedna strefa, więc człowiek potwierdza ją raz, a nie przy każdym adresie
+# ---------------------------------------------------------------------------
+
+def _czekaja_na_strefe() -> list[tuple[int, dict]]:
+    return [(nr, a) for nr, a in audyty.items() if a["dane"] is not None and not a["czyta"]
+            and partia.strefa_do_potwierdzenia(a["dane"])]
+
+
+def strefy() -> list[dict]:
+    """Podpowiedziane strefy, których nikt jeszcze nie potwierdził — po jednej pozycji na gminę."""
+    theta = {s["nazwa"]: partia.stopnie(s["theta_e"]) for s in wczytaj_konfiguracje()["strefy"]}
+    grupy: dict[str, dict] = {}
+    for nr, a in _czekaja_na_strefe():
+        p = podpowiedz(a["dane"].get("gmina"))
+        if p:
+            g = grupy.setdefault(nazwa_gminy(a["dane"].get("gmina")), {
+                "gmina": str(a["dane"].get("gmina")).split(",")[0].strip().title(), "strefa": p.strefa, "pewna": p.pewna,
+                "theta_e": theta.get(p.strefa), "opis": p.opis, "pierwszy": nr, "ile": 0})
+            g["ile"] += 1
+    return list(grupy.values())
+
+
+def _ustaw_strefe(a: dict, strefa: str, uwaga: str) -> None:
+    d = a["dane"]
+    d.wartosci["strefa"], d.zrodla["strefa"], d.uwagi["strefa"] = strefa, partia.ZRODLO_CZLOWIEK, uwaga
+    partia.policz(a)
+
+
+def potwierdz_strefy() -> None:
+    """Jedno kliknięcie dla wszystkich gmin, które leżą z dala od granicy stref."""
+    for _, a in _czekaja_na_strefe():
+        p = podpowiedz(a["dane"].get("gmina"))
+        if p and p.pewna:
+            _ustaw_strefe(a, p.strefa, p.opis)
+
+
+def _ta_sama_gmina(a: dict) -> None:
+    """Strefa wybrana przez człowieka w jednym audycie obowiązuje w pozostałych audytach z tej gminy."""
+    d = a["dane"]
+    gmina = nazwa_gminy(d.get("gmina"))
+    if not gmina or d.get("strefa") is None or d.zrodla.get("strefa") != partia.ZRODLO_CZLOWIEK:
+        return
+    for _, b in _czekaja_na_strefe():
+        if nazwa_gminy(b["dane"].get("gmina")) == gmina:
+            _ustaw_strefe(b, d.get("strefa"), "Strefa wybrana w innym audycie z tej gminy")
+
+
 def usun(nr: int | None) -> None:
     if nr is None:
         audyty.clear()
@@ -253,6 +302,8 @@ def zmien(nr: int, klucz: str, wartosc: str) -> dict:
     except ValueError as e:
         return {"blad_pola": str(e).split("”: ", 1)[-1]}
     partia.zastosuj(a, {klucz: wartosc.strip()}, potwierdzone=set())
+    if klucz == "strefa":
+        _ta_sama_gmina(a)
     return szczegoly(nr)
 
 
@@ -261,6 +312,8 @@ def zatwierdz(nr: int) -> str | None:
     a = audyty[nr]
     _, niepewne = partia.do_recznego(a)
     partia.zastosuj(a, {k: partia.stara_wartosc(POLA_WEJSCIOWE[k], a["dane"]) for k in niepewne}, set(niepewne))
+    if "strefa" in niepewne:
+        _ta_sama_gmina(a)
     braki, _ = partia.do_recznego(a)
     if braki:
         return "Uzupełnij: " + ", ".join(etykieta_z_sekcja(k) for k in braki)

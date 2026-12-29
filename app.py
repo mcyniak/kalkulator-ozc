@@ -267,7 +267,7 @@ def pole_wczytywania() -> None:
                              key=f"wgrane_{ss.get('wersja', 0)}")
     with st.container(horizontal=True, vertical_alignment="bottom"):
         strefa = st.selectbox("Strefa klimatyczna dla całej partii", [""] + opcje_listy(POLA_WEJSCIOWE["strefa"]),
-                              format_func=lambda s: f"Strefa {s}" if s else "Odczytaj z audytów", key="strefa_partii",
+                              format_func=lambda s: f"Strefa {s}" if s else "Według gminy z audytu", key="strefa_partii",
                               width=320, help="Adresy z jednej gminy mają tę samą strefę — wybierz ją raz, zamiast "
                                               "potwierdzać przy każdym audycie.")
         n = len(grupuj_pliki([(p.name, p.getvalue()) for p in pliki])) if pliki else 0
@@ -527,7 +527,8 @@ def strona_ustawienia() -> None:
   czyta AI i przy każdej wartości wskazuje miejsce w dokumencie. Czego nie odczytano albo co jest szacunkiem,
   program pokazuje z wycinkiem dokumentu — wystarczy wpisać lub poprawić i kliknąć „Zatwierdź i zapisz raport”.
 - Czego w ogóle nie ma w audycie (np. ocieplenia dachu), program dopisuje tak, jak projektanci w Purmo: typową
-  wartość dla wieku domu. Widać to w sekcji „Dopisane przez program” i w raporcie. Wymiarów domu i strefy nie zgaduje.
+  wartość dla wieku domu. Widać to w sekcji „Dopisane przez program” i w raporcie. Wymiarów domu nie zgaduje,
+  a strefę klimatyczną podpowiada na podstawie gminy do potwierdzenia.
 - Obliczenia: PN-EN 12831:2006 dla całego budynku; grunt wg PN-EN ISO 13370. Bryła domu powstaje tak samo, jak
   rysują ją projektanci w Purmo OZC 6.7. Te same dane dają ten sam wynik: na 44 domach średnia różnica to 0,2%.
 - Większa różnica oznacza, że w Purmo wpisano coś innego niż w audycie albo dom ma nieregularny obrys. Wtedy

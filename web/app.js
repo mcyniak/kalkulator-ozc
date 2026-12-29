@@ -85,7 +85,7 @@ function potwierdz(tytul, tekst, tak) {
 
 // ---------------------------------------------------------------- Audyty
 
-let lista = [], wybrany = null, strefa = '';
+let lista = [], strefy = [], wybrany = null, strefa = '';
 const kolejnosc = new Map(); // nr audytu -> układ kart; karta nie znika spod ręki, gdy pole zostanie poprawione
 
 async function stronaAudyty() {
@@ -97,7 +97,7 @@ async function stronaAudyty() {
 }
 
 function wyborStrefy() {
-  const s = el('select', { onchange: () => { strefa = s.value; } }, el('option', { value: '' }, 'Odczytaj z audytów'));
+  const s = el('select', { onchange: () => { strefa = s.value; } }, el('option', { value: '' }, 'Według gminy z audytu'));
   gotowosc.then(() => {
     s.append(...opis.strefy.map(x => el('option', { value: x.nazwa }, `Strefa ${x.nazwa} (${x.theta_e} °C)`)));
     s.value = strefa;
@@ -112,7 +112,7 @@ function pustaPartia() {
     strefaPlikow($('#pliki'), dodajPliki, 'Wybierz audyty albo przeciągnij je tutaj',
       'PDF, zdjęcia (JPG, PNG, WEBP) lub Excel. Każdy PDF to osobny adres.'),
     wyborStrefy(),
-    el('p.drobny', {}, 'Adresy z jednej gminy mają tę samą strefę, więc wystarczy wybrać ją raz. Zdjęcia dodane razem to strony jednego protokołu. Nie masz audytu? Wypełnij ', szablon, '.'),
+    el('p.drobny', {}, 'Strefę program podpowie na podstawie gminy. Wybierz ją tutaj tylko wtedy, gdy wiesz, że ma być inna. Zdjęcia dodane razem to strony jednego protokołu. Nie masz audytu? Wypełnij ', szablon, '.'),
     el('dl.co-dalej', {},
       el('div', {}, el('dt', {}, 'Audyty komputerowe i Excel'), el('dd', {}, 'Program czyta je sam. Pliki nie opuszczają tego komputera.')),
       el('div', {}, el('dt', {}, 'Skany i zdjęcia'), el('dd', {}, 'Czyta je Claude, więc trafiają do Anthropic. Potrzebny jest klucz API z Ustawień.')),
@@ -155,8 +155,9 @@ async function czytajSkany(numery, dokladny = false) {
   };
   await Promise.all(Array.from({ length: Math.min(ROWNOLEGLE_SKANY, kolejka.length) }, pracownik));
 }
+async function pobierzListe() { [lista, strefy] = await Promise.all([licz('lista'), licz('strefy')]); }
 async function odswiez() {
-  lista = await licz('lista');
+  await pobierzListe();
   if (otwarta === 'audyty') rysujListe();
 }
 async function poOdczycie(nr) {
@@ -168,7 +169,7 @@ function rysujListe() {
   const b = $('.boczny');
   if (!b) return;
   if (!b.childNodes.length) {
-    b.append(el('div.boczny-gora', {}, el('h2'), przycisk('Wyczyść', 'duch.maly', wyczysc)), el('ul.lista'),
+    b.append(el('div.boczny-gora', {}, el('h2'), przycisk('Wyczyść', 'duch.maly', wyczysc)), el('div', { id: 'strefy' }), el('ul.lista'),
       el('div.boczny-dol', {}, przycisk('', 'drugi.szeroki', zapiszGotowe, null, { id: 'zapisz-gotowe' }),
         strefaPlikow($('#pliki'), dodajPliki, 'Dodaj audyty', null, true), wyborStrefy()));
   }
@@ -176,17 +177,36 @@ function rysujListe() {
   b.querySelector('h2').textContent = odmiana(lista.length, 'audyt', 'audyty', 'audytów');
   $('#zapisz-gotowe').textContent = `Zapisz gotowe (${gotowe})`;
   $('#zapisz-gotowe').hidden = !gotowe;
+  $('#strefy').replaceChildren(...strefyDoPotwierdzenia());
   const ul = b.querySelector('.lista'), fokus = ul.contains(document.activeElement);
   ul.replaceChildren(...lista.map(a => el('li', {},
     el('button', { type: 'button', 'aria-current': a.nr === wybrany && 'true', onclick: () => otworzAudyt(a.nr) },
       el('span.nazwa', {}, a.adres), el('span.kw', {}, a.kW === '—' ? '' : `${a.kW} kW`), znaczek(a.status)))));
   if (fokus) ul.querySelector('[aria-current]')?.focus();
 }
+/** Strefa podpowiedziana z gminy: potwierdza się ją raz dla wszystkich adresów z tej gminy. */
+function strefyDoPotwierdzenia() {
+  if (!strefy.length) return [];
+  const pewne = strefy.filter(s => s.pewna), reszta = strefy.filter(s => !s.pewna);
+  return [el('section.strefy', { 'aria-label': 'Strefa klimatyczna' }, el('strong', {}, 'Strefa klimatyczna'),
+    pewne.length > 0 && [el('ul', {}, pewne.map(s => el('li', { title: s.opis }, `${s.gmina}: strefa ${s.strefa} (${s.theta_e} °C), ${odmiana(s.ile, 'audyt', 'audyty', 'audytów')}`))),
+      przycisk(pewne.length > 1 ? 'Potwierdź strefy' : 'Potwierdź strefę', 'drugi.maly', potwierdzStrefy, 'ok')],
+    reszta.map(s => el('p.drobny', {}, `${s.gmina}: ${s.strefa ? 'przy granicy stref' : 'kilka gmin o tej nazwie'}. `,
+      el('button.link', { type: 'button', onclick: () => otworzAudyt(s.pierwszy) }, 'Sprawdź w audycie'))))];
+}
+async function potwierdzStrefy() {
+  await zmianyWToku;
+  await licz('potwierdz_strefy');
+  for (const u of kolejnosc.values()) for (const g in u) u[g] = u[g].filter(k => k !== 'strefa');
+  await odswiez();
+  await otworzAudyt(wybrany);
+  komunikat('Strefa potwierdzona.');
+}
 async function wyczysc() {
   const niezapisane = lista.filter(a => a.odczytany && !a.zapisano).length;
   if (niezapisane && !await potwierdz('Wyczyścić listę?', `${odmiana(niezapisane, 'audyt nie jest zapisany', 'audyty nie są zapisane', 'audytów nie jest zapisanych')}. Zapisane raporty zostaną.`, 'Wyczyść')) return;
   await licz('usun', null);
-  lista = []; wybrany = null; kolejnosc.clear();
+  lista = []; strefy = []; wybrany = null; kolejnosc.clear();
   pokaz('audyty');
 }
 
@@ -399,7 +419,7 @@ async function usunAudyt() {
   await licz('usun', nr);
   kolejnosc.delete(nr);
   const i = lista.findIndex(a => a.nr === nr);
-  lista = await licz('lista');
+  await pobierzListe();
   wybrany = (lista[i] || lista[i - 1])?.nr ?? null;
   pokaz('audyty');
 }
@@ -449,7 +469,7 @@ const zapiszJeden = () => podczasZapisu(async doFolderu => {
   }
   const r = await zapiszRaport(nr, doFolderu);
   komunikat(`Zapisano: ${r.adres}, ${kW(r.kW)} kW${doFolderu ? ` (też w folderze „${folder.nazwa}”)` : ''}.`);
-  lista = await licz('lista');
+  await pobierzListe();
   if (otwarta === 'audyty') await otworzAudyt(await licz('nastepny', nr) ?? nr);
 });
 const zapiszGotowe = () => podczasZapisu(async doFolderu => {

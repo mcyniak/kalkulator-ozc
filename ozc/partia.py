@@ -13,6 +13,7 @@ from .dane import ZRODLO_PROJEKTANT, BladDanych, Dane, Miejsce, normalizuj, uzup
 from .import_flexipower import importuj, rozpoznaj
 from .obliczenia import dopisane, dopisz_jak_projektant, oblicz, pola_do_uzupelnienia, widelki
 from .pola import POLA_WEJSCIOWE, Pole
+from .strefy import POCZATEK_UWAGI, podpowiedz
 
 ZRODLO_CZLOWIEK = "uzupełnione przez człowieka"
 NIEPEWNE_AI = {"protokół – odczyt niepewny", "AI – do sprawdzenia", "wyliczone z audytu"}
@@ -80,8 +81,31 @@ def ustaw_strefe(a: dict, strefa: str | None) -> None:
         a["dane"].uwagi["strefa"] = "Strefa wybrana dla całej partii"
 
 
+def strefa_do_potwierdzenia(dane: Dane) -> bool:
+    return dane.get("strefa") is None or dane.zrodla.get("strefa") in NIEPEWNE_AI
+
+
+def zaproponuj_strefe(dane: Dane) -> None:
+    """Strefa wg gminy z audytu (w miejscu). Nie rusza strefy z protokołu ani wybranej przez człowieka."""
+    if not strefa_do_potwierdzenia(dane):
+        return
+    p = podpowiedz(dane.get("gmina"))
+    wlasna = (dane.uwagi.get("strefa") or "").startswith(POCZATEK_UWAGI)
+    if p and p.strefa:
+        dane.wartosci["strefa"], dane.zrodla["strefa"], dane.uwagi["strefa"] = p.strefa, "wyliczone z audytu", p.opis
+        if "gmina" in dane.miejsca:
+            dane.miejsca["strefa"] = dane.miejsca["gmina"]
+    elif wlasna or dane.get("strefa") is None:  # gmina zmieniona na nieznaną albo niejednoznaczną
+        dane.wartosci["strefa"] = None
+        dane.zrodla.pop("strefa", None)
+        brak = f"Nie znam gminy „{dane.get('gmina')}”." if dane.get("gmina") else "W audycie nie ma gminy."
+        dane.uwagi["strefa"] = p.opis if p else (
+            f"{brak} Wybierz strefę jak w innych adresach z tej inwestycji albo wpisz gminę w danych audytu, a program ją podpowie.")
+
+
 def policz(audyt: dict) -> None:
     dane, problemy = normalizuj(audyt["dane"])
+    zaproponuj_strefe(dane)
     audyt["dane"], audyt["wynik"], audyt["blad"] = dane, None, None
     if problemy:
         audyt["blad"] = "Popraw dane: " + "; ".join(problemy)

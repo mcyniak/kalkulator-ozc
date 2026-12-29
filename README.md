@@ -49,7 +49,9 @@ komputera; skany wysyła do Anthropic dopiero po wpisaniu klucza API. Lista adre
   piętrami, pomyloną temperaturę zewnętrzną i poda wynik przy 20 °C.
 - Czego nie ma w audycie (ocieplenie, mur, podłoga, okna, drzwi), program dopisuje tak, jak projektanci w Purmo: typową
   wartość dla wieku domu (`[dopisywanie]` w `konfiguracja.toml`). Jest oznaczona „dopisane jak w Purmo”, widać ją
-  na ekranie razem z zakresem wyniku i w raporcie Word. Wymiarów domu i strefy klimatycznej program nie zgaduje.
+  na ekranie razem z zakresem wyniku i w raporcie Word. Wymiarów domu program nie zgaduje.
+- Strefę klimatyczną podpowiada z gminy (`ozc/strefy.py`), a człowiek ją potwierdza. Norma podaje strefy tylko na mapie, więc
+  przy gminach do 10 km od granicy stref program pisze, że strefa jest niepewna.
 
 ## Pliki
 - `konfiguracja.toml` — wszystkie wartości normowe, biblioteka przegród, założenia domyślne (ze źródłami).
