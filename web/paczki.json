@@ -1,0 +1,164 @@
+[
+ {
+  "plik": "pyodide.mjs",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs",
+  "sha256": "1bb8cc14f9405aaa7cd4e00c12edd0a8539de9cc026618d6ee5a9663f367dc70",
+  "etap": "silnik"
+ },
+ {
+  "plik": "pyodide.asm.mjs",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.asm.mjs",
+  "sha256": "22514b8be6980e28a02c8b1d6387ce8dfe666fc4edf8d547cff5dce29ff4d972",
+  "etap": "silnik"
+ },
+ {
+  "plik": "pyodide.asm.wasm",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.asm.wasm",
+  "sha256": "e14d49ceca9b4a0e274ea918f3a898de2d3880b6e5573a6cfe1a2267ecc70329",
+  "etap": "silnik"
+ },
+ {
+  "plik": "python_stdlib.zip",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/python_stdlib.zip",
+  "sha256": "2bd3394a145bfbbe5bbc9d9d6ab9136abbb986c6fef6c142b3a2962227aa5c28",
+  "etap": "silnik"
+ },
+ {
+  "plik": "pyodide-lock.json",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide-lock.json",
+  "sha256": "5dc2fc119108bc148c7457dc86e7675b5c87e1cafd420b9c34c1eaef7b36c010",
+  "etap": "silnik"
+ },
+ {
+  "plik": "pillow-12.2.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pillow-12.2.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "e29838b7a756e4ee0f27a9cfa9a387ee0dfa2e9dd44be2dd595130b9f9d93ac3",
+  "etap": "start"
+ },
+ {
+  "plik": "typing_extensions-4.15.0-py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/typing_extensions-4.15.0-py3-none-any.whl",
+  "sha256": "4fec68770a05408e668a4fa53d6bf4f0f684b9dacf820c7c5d6e97d3ad225e29",
+  "etap": "start"
+ },
+ {
+  "plik": "lxml-6.1.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/lxml-6.1.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "6a0b98f57a538cb6af4868c3499efec2bb52f7ed59fed94b7fbf195d6e40281f",
+  "etap": "raport"
+ },
+ {
+  "plik": "six-1.17.0-py2.py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/six-1.17.0-py2.py3-none-any.whl",
+  "sha256": "228c50f73aa7addf2c2ccf2979c256802a59ab69cad8152b31b9443cc8140f42",
+  "etap": "raport"
+ },
+ {
+  "plik": "numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/numpy-2.4.6-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "a292c1f5d7d8a2208cd5e94fc467604c131cabcd2fc14fed6eefde121e7fabdf",
+  "etap": "raport"
+ },
+ {
+  "plik": "contourpy-1.3.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/contourpy-1.3.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "0ac15ebf9f820d2d1c3526388aa2818b631cb6c4aae1682efd6b4cc12c1f302c",
+  "etap": "raport"
+ },
+ {
+  "plik": "cycler-0.12.1-py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/cycler-0.12.1-py3-none-any.whl",
+  "sha256": "8ee450085f15b47f78b034d60059af6a3649e98fa5dde073363437742cc0b4ea",
+  "etap": "raport"
+ },
+ {
+  "plik": "fonttools-4.62.1-py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/fonttools-4.62.1-py3-none-any.whl",
+  "sha256": "0d1516e073fd0a8d8e6d9af46417b6a26209a42518024a18f7085e72d2599605",
+  "etap": "raport"
+ },
+ {
+  "plik": "kiwisolver-1.5.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/kiwisolver-1.5.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "47781998156721147c128a3c74547d5703e0e3cc454d8203e629339368308a93",
+  "etap": "raport"
+ },
+ {
+  "plik": "packaging-26.1-py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/packaging-26.1-py3-none-any.whl",
+  "sha256": "565acbbea54da30348b6d68b6a54373e6f777987db9f1db6966b4b3a5060d303",
+  "etap": "raport"
+ },
+ {
+  "plik": "pyparsing-3.3.2-py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyparsing-3.3.2-py3-none-any.whl",
+  "sha256": "f0dd8225b5f8e945980b400bd465b4b90cb0498a2eede0d9dbea98372f6110c5",
+  "etap": "raport"
+ },
+ {
+  "plik": "python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+  "sha256": "9b13365edf9c188f570baf9c540bbb3029ada2a2dacb9694b3659941693ee9e5",
+  "etap": "raport"
+ },
+ {
+  "plik": "pytz-2026.1.post1-py2.py3-none-any.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pytz-2026.1.post1-py2.py3-none-any.whl",
+  "sha256": "b8249d6450146e0b61e6d710dc02ebb35a904796c4c2f97fe87d4ac5872db36a",
+  "etap": "raport"
+ },
+ {
+  "plik": "matplotlib-3.10.8-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/matplotlib-3.10.8-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "722857932f8f62eac64f8439af15c94d427f9fb945f9590cd242805c983d2d54",
+  "etap": "raport"
+ },
+ {
+  "plik": "pypdfium2-5.14.0-py3-none-pyemscripten_2026_0_wasm32.whl",
+  "url": "https://files.pythonhosted.org/packages/21/25/e067396b4bdd26c19f0997bfa3422d3975a49ceec2c59668e7599f2adcba/pypdfium2-5.14.0-py3-none-pyemscripten_2026_0_wasm32.whl",
+  "sha256": "c73be14076bedebd9bcaf9b062579c95c668580043bccd29eb0db502101d5716",
+  "etap": "start"
+ },
+ {
+  "plik": "openpyxl-3.1.5-py2.py3-none-any.whl",
+  "url": "https://files.pythonhosted.org/packages/c0/da/977ded879c29cbd04de313843e76868e6e13408a94ed6b987245dc7c8506/openpyxl-3.1.5-py2.py3-none-any.whl",
+  "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2",
+  "etap": "start"
+ },
+ {
+  "plik": "et_xmlfile-2.0.0-py3-none-any.whl",
+  "url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
+  "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa",
+  "etap": "start"
+ },
+ {
+  "plik": "python_docx-1.2.0-py3-none-any.whl",
+  "url": "https://files.pythonhosted.org/packages/d0/00/1e03a4989fa5795da308cd774f05b704ace555a70f9bf9d3be057b680bcf/python_docx-1.2.0-py3-none-any.whl",
+  "sha256": "3fd478f3250fbbbfd3b94fe1e985955737c145627498896a8a6bf81f4baf66c7",
+  "etap": "raport"
+ },
+ {
+  "plik": "fpdf2-2.9.0-py3-none-any.whl",
+  "url": "https://files.pythonhosted.org/packages/2f/b0/f0e770163d0e635c81e8ba117686e31c6b172715e1185ff00ea2eb0b2f3d/fpdf2-2.9.0-py3-none-any.whl",
+  "sha256": "e57f9eb183a61bbfc1a16ccb3eb68654f9ef3de0d9a78e37015a0df2eb29ab89",
+  "etap": "raport"
+ },
+ {
+  "plik": "defusedxml-0.7.1-py2.py3-none-any.whl",
+  "url": "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl",
+  "sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61",
+  "etap": "raport"
+ },
+ {
+  "plik": "Poppins-Regular.ttf",
+  "url": "https://cdn.jsdelivr.net/npm/@expo-google-fonts/poppins@0.4.1/400Regular/Poppins_400Regular.ttf",
+  "sha256": "707fdc5c8bab57a90061c6a8ed7b70d5ffb82fc810e994e79f90bace890c255a",
+  "etap": "czcionki"
+ },
+ {
+  "plik": "Poppins-Bold.ttf",
+  "url": "https://cdn.jsdelivr.net/npm/@expo-google-fonts/poppins@0.4.1/700Bold/Poppins_700Bold.ttf",
+  "sha256": "7219547ee25334cbac0fe4b3acf0bf631e48ebb622c71af038edaaa652c60875",
+  "etap": "czcionki"
+ }
+]

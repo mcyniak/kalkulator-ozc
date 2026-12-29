@@ -1,7 +1,6 @@
 """Aplikacja OZC: wrzuć audyty → uzupełnij to, czego AI nie odczytało → policz → raport Word/PDF. Uruchom: uruchom.bat"""
 from __future__ import annotations
 
-import hashlib
 import io
 import os
 import re
@@ -14,24 +13,20 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 
 from ozc import __version__, klucz_api, purmo, ustawienia
-from ozc.ai_odczyt import MODEL, BladOdczytu, Pytanie, odczytaj_audyt
-from ozc.import_flexipower import importuj, rozpoznaj
-from ozc.dane import ZRODLO_PROJEKTANT, BladDanych, Dane, Miejsce, normalizuj, opcje_listy, uzupelnij_domyslne, wczytaj_xlsx
+from ozc.ai_odczyt import MODEL
+from ozc.dane import BladDanych, Dane, Miejsce, opcje_listy
 from ozc.konfiguracja import KATALOG_DANYCH, KATALOG_PROJEKTU, wczytaj_konfiguracje
-from ozc.obliczenia import dopisane, dopisz_jak_projektant, etykieta_z_sekcja, oblicz, pola_do_uzupelnienia, widelki
+from ozc.obliczenia import dopisane, etykieta_z_sekcja
+from ozc.partia import (BRAK_KLUCZA, NIEPEWNE, do_recznego, grupuj_pliki, komputerowy, liczba_pl, miejsce_pola,
+                        nastepny, nazwa_audytu, nieodczytany, odczytaj, policz, status, stopnie, tekst,
+                        ustaw_strefe, wiersz_purmo, wynik_w_tabeli, zakres_wyniku, zastosuj)
 from ozc.podglad import jedna_strona, liczba_stron, wycinek
 from ozc.pola import POLA, POLA_WEJSCIOWE, SEKCJA_POLA, Pole, Sekcja
 from ozc.raport import lista_adresow, raport_dla_folderu, zapisz_adres
 from ozc.wyglad import fakty, kolumna_statusu, kroki, naglowek, odmiana, podsumowanie, sekcja, wlacz_styl
 
 KATALOG_ADRESOW = KATALOG_DANYCH / "adresy"
-ZRODLO_CZLOWIEK = "uzupełnione przez człowieka"
-NIEPEWNE_AI = {"protokół – odczyt niepewny", "AI – do sprawdzenia", "wyliczone z audytu"}
-NIEPEWNE = NIEPEWNE_AI | {"założenie domyślne", ZRODLO_PROJEKTANT}
-OBRAZY = (".jpg", ".jpeg", ".png", ".webp")
 ROWNOLEGLE_ODCZYTY = 4
-BRAK_KLUCZA = ("Skan wymaga odczytu przez AI, a nie ma klucza API — wpisz go w zakładce „Ustawienia” "
-               "i wrzuć ten plik ponownie.")
 
 st.set_page_config(page_title="Kalkulator OZC", page_icon=":material/local_fire_department:", layout="wide")
 ss = st.session_state
@@ -44,67 +39,12 @@ if LOGO.exists():
 wlacz_styl()
 
 
-def liczba_pl(x: float, miejsc: int = 2) -> str:
-    return f"{x:.{miejsc}f}".replace(".", ",")
-
-
 # ---------------------------------------------------------------------------
 # Wczytanie audytów
 # ---------------------------------------------------------------------------
 
-def grupuj_pliki(pliki) -> list[tuple[str, list[tuple[str, bytes]]]]:
-    """Każdy PDF i każdy Excel to osobny audyt; wszystkie zdjęcia razem to jeden audyt (strony protokołu)."""
-    audyty, zdjecia = [], []
-    for p in pliki:
-        if p.name.lower().endswith(OBRAZY):
-            zdjecia.append((p.name, p.getvalue()))
-        else:
-            audyty.append((p.name, [(p.name, p.getvalue())]))
-    if zdjecia:
-        audyty.append((f"{zdjecia[0][0]} (+{len(zdjecia) - 1} zdjęć)" if len(zdjecia) > 1 else zdjecia[0][0], zdjecia))
-    return audyty
-
-
-def komputerowy(nazwa: str, pliki: list[tuple[str, bytes]]) -> bool:
-    """Komputerowy audyt FlexiPower (PDF z warstwą tekstu) — czytany wprost, bez AI."""
-    return len(pliki) == 1 and nazwa.lower().endswith(".pdf") and rozpoznaj(pliki[0][1])
-
-
-def nieodczytany(nazwa: str, pliki: list[tuple[str, bytes]], blad: str | None = None) -> dict:
-    return {"id": hashlib.sha1(b"".join(z for _, z in pliki)).hexdigest()[:12], "nazwa": nazwa, "pliki": pliki,
-            "dane": None, "pytania": [], "podsumowanie": "", "wynik": None, "blad": blad, "zapisano": None}
-
-
-def odczytaj(nazwa: str, pliki: list[tuple[str, bytes]], komp: bool | None = None, dokladny: bool = False) -> dict:
-    """Odczyt jednego audytu — wywoływany w wątku, bez funkcji Streamlit. komp: wynik komputerowy(), jeśli znany."""
-    audyt = nieodczytany(nazwa, pliki)
-    try:
-        if nazwa.lower().endswith(".xlsx"):
-            dane, problemy = normalizuj(wczytaj_xlsx(io.BytesIO(pliki[0][1])))
-            audyt.update(dane=uzupelnij_domyslne(dane), pytania=[Pytanie(p) for p in problemy], pliki=[])
-        else:
-            if komp is None:
-                komp = komputerowy(nazwa, pliki)
-            w = importuj(pliki[0][1]) if komp else odczytaj_audyt(pliki, dokladny=dokladny)
-            audyt.update(dane=w.dane, pytania=w.pytania, podsumowanie=w.podsumowanie,
-                         przez_ai=not komp, dokladny=dokladny)
-    except BladOdczytu as e:
-        audyt["blad"] = f"Błąd odczytu: {e}"
-    except Exception as e:  # noqa: BLE001 — jeden zły plik nie może zatrzymać całej partii
-        audyt["blad"] = f"Nie udało się odczytać pliku: {e}"
-    return audyt
-
-
-def ustaw_strefe(a: dict, strefa: str | None) -> None:
-    """Strefa wybrana przez człowieka dla całej partii (jedna gmina = jedna strefa) — pewniejsza niż odczyt AI."""
-    if strefa and a["dane"] is not None:
-        a["dane"].wartosci["strefa"] = strefa
-        a["dane"].zrodla["strefa"] = ZRODLO_CZLOWIEK
-        a["dane"].uwagi["strefa"] = "Strefa wybrana dla całej partii"
-
-
 def wczytaj_partie(pliki, strefa: str | None = None) -> None:
-    grupy = grupuj_pliki(pliki)
+    grupy = grupuj_pliki([(p.name, p.getvalue()) for p in pliki])
     komp = [komputerowy(n, p) for n, p in grupy]  # rozpoznanie raz — szybkie, bez sieci
     przez_ai = [not n.lower().endswith(".xlsx") and not k for (n, _), k in zip(grupy, komp)]
     bez_klucza = any(przez_ai) and not klucz_api.aktywny_klucz()
@@ -133,78 +73,8 @@ def wczytaj_partie(pliki, strefa: str | None = None) -> None:
     ss.skok_do = pierwszy if pierwszy is not None else 0
 
 
-def policz(audyt: dict) -> None:
-    dane, problemy = normalizuj(audyt["dane"])
-    audyt["dane"], audyt["wynik"], audyt["blad"] = dane, None, None
-    if problemy:
-        audyt["blad"] = "Popraw dane: " + "; ".join(problemy)
-        return
-    audyt["dane"] = dane = dopisz_jak_projektant(dane)  # czego nie ma w audycie, dopisujemy jak projektanci w Purmo
-    try:
-        audyt["wynik"] = oblicz(dane)
-    except BladDanych as e:
-        audyt["blad"] = "Brak danych: " + "; ".join(p.removeprefix("Brak danych: ") for p in e.problemy)
-
-
-def do_recznego(a: dict) -> tuple[list[str], list[str]]:
-    """(pola brakujące — trzeba wpisać, pola odczytane niepewnie — trzeba potwierdzić)."""
-    if a["dane"] is None:
-        return [], []
-    braki = pola_do_uzupelnienia(a["dane"])
-    niepewne = [k for k, zr in a["dane"].zrodla.items()
-                if zr in NIEPEWNE_AI and a["dane"].get(k) is not None and k not in braki and k in POLA_WEJSCIOWE]
-    return braki, niepewne
-
-
-def stopnie(x: float) -> str:
-    return f"{x:g}".replace("-", "−").replace(".", ",")
-
-
-def zakres_wyniku(a: dict) -> str | None:
-    """„7,2–10,4”: ile może wynieść wynik, gdy dopisane wartości okażą się inne; None, gdy nic nie dopisano."""
-    w = widelki(a["dane"]) if a["wynik"] else None
-    return f"{liczba_pl(w[0] / 1000, 1)}–{liczba_pl(w[1] / 1000, 1)}" if w else None
-
-
-def wynik_w_tabeli(a: dict) -> str:
-    return liczba_pl(a["wynik"].phi_HL_kW) if a["wynik"] else "—"
-
-
-def status(a: dict) -> str:
-    if a["zapisano"]:
-        return "zapisano"
-    if a["dane"] is None:
-        return "potrzebny klucz API" if a["blad"] == BRAK_KLUCZA else "błąd odczytu"
-    braki, niepewne = do_recznego(a)
-    if braki:
-        return f"uzupełnij {len(braki)}"
-    if niepewne:
-        return f"potwierdź {len(niepewne)}"
-    if a["blad"]:
-        return "popraw dane"
-    n = len(a["wynik"].ostrzezenia)
-    if n:
-        return f"ostrzeżenia: {n}"
-    n = len(dopisane(a["dane"]))
-    return f"dopisano {n}" if n else "gotowe"
-
-
 def zapisz(a: dict) -> None:
     a["zapisano"] = str(zapisz_adres(KATALOG_ADRESOW, a["dane"], a["wynik"], a["pliki"], a["pytania"]))
-
-
-def nastepny(audyty: list[dict], obecny: int) -> int | None:
-    """Indeks kolejnego niezapisanego, odczytanego audytu (po obecnym, z zawinięciem); None, gdy nie ma."""
-    n = len(audyty)
-    for k in range(1, n + 1):
-        j = (obecny + k) % n
-        if not audyty[j]["zapisano"] and audyty[j]["dane"] is not None:
-            return j
-    return None
-
-
-def nazwa_audytu(a: dict) -> str:
-    return (a["dane"].get("adres") if a["dane"] else None) or a["nazwa"]
 
 
 # ---------------------------------------------------------------------------
@@ -230,23 +100,9 @@ def pokaz_miejsce(a: dict, miejsce: Miejsce | None, kolumna) -> None:
     kolumna.image(wycinek(strona, miejsce), caption=f"Strona {miejsce.strona}", width="stretch")
 
 
-def miejsce_pola(a: dict, klucz: str) -> Miejsce | None:
-    if klucz in a["dane"].miejsca:
-        return a["dane"].miejsca[klucz]
-    return next((p.miejsce for p in a["pytania"] if klucz in p.klucze and p.miejsce), None)
-
-
 # ---------------------------------------------------------------------------
 # Formularze
 # ---------------------------------------------------------------------------
-
-def tekst(v) -> str:
-    if v is None:
-        return ""
-    if isinstance(v, float):
-        return f"{v:g}".replace(".", ",")
-    return str(v)
-
 
 def widget(p: Pole, dane: Dane, prefiks: str, kolumna, etykieta: str | None = None):
     k = p.klucz
@@ -259,10 +115,6 @@ def widget(p: Pole, dane: Dane, prefiks: str, kolumna, etykieta: str | None = No
                                  format_func=lambda o: o or "— wybierz —")
     return kolumna.text_input(etykieta or p.etykieta, value=tekst(dane.get(k)), key=f"{prefiks}_{k}",
                               label_visibility=widoczna, help=p.podpowiedz or None)
-
-
-def stara_wartosc(p: Pole, dane: Dane) -> str:
-    return (dane.get(p.klucz) or "") if p.rodzaj == "list" else tekst(dane.get(p.klucz))
 
 
 def sekcja_do_recznego(a: dict, prefiks: str, braki: list[str], niepewne: list[str]) -> dict[str, str]:
@@ -313,23 +165,6 @@ def formularz(dane: Dane, prefiks: str, pomin: set[str]) -> dict[str, str]:
                 if dane.uwagi.get(p.klucz):
                     c3.caption(dane.uwagi[p.klucz])
     return wpisane
-
-
-def zastosuj(a: dict, wpisane: dict[str, str], potwierdzone: set[str]) -> None:
-    """Przenosi wpisy z formularza do danych; pola zmienione lub obejrzane przez człowieka dostają jego źródło."""
-    dane = a["dane"].kopia()
-    dopisane_przed = {k: dane.get(k) for k in dopisane(dane)}
-    for k, nowa in wpisane.items():
-        p = POLA_WEJSCIOWE[k]
-        if nowa != stara_wartosc(p, a["dane"]) or k in potwierdzone:
-            dane.wartosci[k] = nowa or None
-            if nowa:
-                dane.zrodla[k] = ZRODLO_CZLOWIEK
-    a["dane"] = dane
-    a["zapisano"] = None
-    policz(a)
-    if any(a["dane"].zrodla.get(k) == ZRODLO_PROJEKTANT and a["dane"].get(k) != v for k, v in dopisane_przed.items()):
-        a["odswiezenie"] = a.get("odswiezenie", 0) + 1  # np. po zmianie roku budowy — pola mają pokazać nowe wartości
 
 
 def sprawdzanie(a: dict, i: int) -> None:
@@ -435,7 +270,7 @@ def pole_wczytywania() -> None:
                               format_func=lambda s: f"Strefa {s}" if s else "Odczytaj z audytów", key="strefa_partii",
                               width=320, help="Adresy z jednej gminy mają tę samą strefę — wybierz ją raz, zamiast "
                                               "potwierdzać przy każdym audycie.")
-        n = len(grupuj_pliki(pliki)) if pliki else 0
+        n = len(grupuj_pliki([(p.name, p.getvalue()) for p in pliki])) if pliki else 0
         if st.button(f"Odczytaj {odmiana(n, 'audyt', 'audyty', 'audytów')}" if n else "Odczytaj audyty",
                      type="primary", icon=":material/play_arrow:", disabled=not n):
             wczytaj_partie(pliki, strefa or None)
@@ -576,22 +411,6 @@ def strona_lista() -> None:
             os.startfile(folder)
 
 
-def _wiersz_purmo(p: purmo.ProjektPurmo, uwagi: list[purmo.Uwaga]) -> dict:
-    popr = purmo.przelicz(p, theta_int=purmo.T_NORMOWA)
-    poprawny = sum(popr) if popr else None
-    bledy = any(u.waga == "błąd" for u in uwagi)
-    return {
-        "Adres": p.adres,
-        "Na zewnątrz [°C]": stopnie(p.theta_e),
-        "W domu [°C]": "?" if p.theta_int != p.theta_int else f"{p.theta_int:.0f}",
-        "Purmo [kW]": liczba_pl(p.phi_HL / 1000),
-        "Przy 20 °C [kW]": liczba_pl(poprawny / 1000) if poprawny else "—" if p.nietypowy else "wrzuć .ozr",
-        "Różnica": f"{(p.phi_HL / poprawny - 1) * 100:+.0f}%".replace("-", "−") if poprawny else "",
-        "Ocena": ["błąd w projekcie" if bledy else "sprawdź" if uwagi else "w porządku"],
-        "Plik": p.nazwa,
-    }
-
-
 def strona_purmo() -> None:
     naglowek("Kontrola Purmo", "Wrzuć projekty policzone w Purmo lub Audytorze OZC — program wykryje błędy danych "
                                "i poda wynik przy 20 °C w domu.")
@@ -612,7 +431,7 @@ def strona_purmo() -> None:
             continue
         uwagi = purmo.sprawdz(p)
         projekty.append((p, uwagi))
-        wiersze.append(_wiersz_purmo(p, uwagi))
+        wiersze.append(wiersz_purmo(p, uwagi))
     if not projekty:
         return
     oceny = [w["Ocena"][0] for w in wiersze]

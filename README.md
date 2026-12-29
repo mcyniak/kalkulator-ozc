@@ -14,6 +14,17 @@ Komputerowe audyty FlexiPower (PDF z tekstem) program czyta sam — bez AI i bez
 Skany i zdjęcia protokołów odręcznych czyta AI, co wymaga klucza API Anthropic — wpisz go raz w zakładce
 **Ustawienia** (zapisuje się lokalnie w `%LOCALAPPDATA%\Kalkulator OZC`, nigdy w kodzie ani repozytorium).
 
+## Wersja w przeglądarce
+https://mcyniak.github.io/kalkulator-ozc/ — bez instalowania, najlepiej w Chrome lub Edge. Liczy w przeglądarce ten sam kod
+`ozc/` (Python przez Pyodide), więc wyniki są identyczne z programem na Windows. Audyty komputerowe i Excel nie opuszczają
+komputera; skany wysyła do Anthropic dopiero po wpisaniu klucza API. Lista adresów i klucz zostają w tej przeglądarce.
+
+- `web/python/most.py` — połączenie strony z kalkulatorem, `web/python/raport_pdf.py` — PDF bez Worda.
+- `web/paczki.json` — przypięte wersje bibliotek z sumami SHA-256.
+- Próba na komputerze: `python web/zbuduj.py`, potem `python -m http.server -d web-dist`.
+- Każda zmiana wzorów na gałęzi `main` publikuje stronę sama (`.github/workflows/strona.yml`). Program na Windows nadal
+  wymaga nowego wydania (tag).
+
 ## Praca z audytami
 1. **Audyty** → przeciągnij PDF-y (każdy PDF = osobny adres, można wiele naraz) → „Odczytaj”.
    Działają wszystkie formaty: komputerowe audyty FlexiPower, skany protokołów odręcznych (stare i nowe wersje

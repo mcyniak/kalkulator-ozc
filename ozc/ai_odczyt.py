@@ -219,12 +219,8 @@ def _blok_pliku(nazwa: str, zawartosc: bytes) -> dict:
                                     "data": base64.standard_b64encode(zawartosc).decode("ascii")}}
 
 
-def zapytaj_claude(pliki: list[tuple[str, bytes]], client: anthropic.Anthropic | None = None,
-                   dokladny: bool = False) -> dict:
-    """Wysyła pliki audytu do Claude i zwraca surowy słownik zgodny ze SCHEMAT.
-    dokladny=False: tani model z krótkim namysłem; True: najmocniejszy model (kilkadziesiąt razy droższy)."""
-    import anthropic  # ciężka biblioteka — ładowana dopiero przy odczycie (szybszy start programu)
-    client = client or anthropic.Anthropic()
+def parametry_odczytu(pliki: list[tuple[str, bytes]], dokladny: bool = False) -> dict:
+    """Pełne zapytanie do API. dokladny=False: tani model z krótkim namysłem; True: najmocniejszy (dużo droższy)."""
     tresc = [_blok_pliku(n, z) for n, z in pliki]
     nazwy = ", ".join(Path(n).stem for n, _ in pliki)
     tresc.append({"type": "text", "text": "Odczytaj ten audyt i wypełnij pola zgodnie z zasadami. "
@@ -233,17 +229,37 @@ def zapytaj_claude(pliki: list[tuple[str, bytes]], client: anthropic.Anthropic |
     wspolne = {"thinking": {"type": "adaptive"},
                "system": [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
                "messages": [{"role": "user", "content": tresc}]}
+    if dokladny:
+        return {"model": MODEL_DOKLADNY, "max_tokens": 16000,
+                "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default",
+                "output_config": {"effort": "high", "format": {"type": "json_schema", "schema": SCHEMAT}}, **wspolne}
+    return {"model": MODEL, "max_tokens": 32000,
+            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMAT}}, **wspolne}
+
+
+def rozbierz_odpowiedz(stop_reason: str | None, tekst: str) -> dict:
+    """Surowy słownik zgodny ze SCHEMAT z tekstu odpowiedzi modelu."""
+    if stop_reason == "refusal":
+        raise BladOdczytu("Model odmówił odczytu tego dokumentu.")
+    if stop_reason == "max_tokens":
+        raise BladOdczytu("Odpowiedź modelu została ucięta — spróbuj ponownie.")
+    try:
+        return json.loads(tekst)
+    except json.JSONDecodeError:
+        raise BladOdczytu("Model zwrócił odpowiedź w nieoczekiwanym formacie.") from None
+
+
+def zapytaj_claude(pliki: list[tuple[str, bytes]], client: anthropic.Anthropic | None = None,
+                   dokladny: bool = False) -> dict:
+    """Wysyła pliki audytu do Claude i zwraca surowy słownik zgodny ze SCHEMAT."""
+    import anthropic  # ciężka biblioteka — ładowana dopiero przy odczycie (szybszy start programu)
+    client = client or anthropic.Anthropic()
+    parametry = parametry_odczytu(pliki, dokladny)
     try:
         if dokladny:
-            odp = client.beta.messages.create(
-                model=MODEL_DOKLADNY, max_tokens=16000,
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-                output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMAT}}, **wspolne)
+            odp = client.beta.messages.create(**parametry)
         else:  # tani model zużywa sporo tokenów na namysł — duży limit wymaga strumieniowania
-            with client.messages.stream(
-                    model=MODEL, max_tokens=32000,
-                    output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMAT}},
-                    **wspolne) as strumien:
+            with client.messages.stream(**parametry) as strumien:
                 odp = strumien.get_final_message()
     except anthropic.AuthenticationError:
         raise BladOdczytu("Nieprawidłowy klucz API — wpisz poprawny w zakładce Ustawienia.") from None
@@ -255,16 +271,7 @@ def zapytaj_claude(pliki: list[tuple[str, bytes]], client: anthropic.Anthropic |
         raise BladOdczytu("Brak połączenia z API — sprawdź internet.") from None
     except anthropic.APIStatusError as e:
         raise BladOdczytu(f"Błąd API ({e.status_code}) — spróbuj ponownie później.") from None
-
-    if odp.stop_reason == "refusal":
-        raise BladOdczytu("Model odmówił odczytu tego dokumentu.")
-    if odp.stop_reason == "max_tokens":
-        raise BladOdczytu("Odpowiedź modelu została ucięta — spróbuj ponownie.")
-    tekst = "".join(b.text for b in odp.content if b.type == "text")
-    try:
-        return json.loads(tekst)
-    except json.JSONDecodeError:
-        raise BladOdczytu("Model zwrócił odpowiedź w nieoczekiwanym formacie.") from None
+    return rozbierz_odpowiedz(odp.stop_reason, "".join(b.text for b in odp.content if b.type == "text"))
 
 
 # ---------------------------------------------------------------------------
@@ -292,27 +299,39 @@ def _jpeg_b64(obraz) -> str:
     return base64.standard_b64encode(bufor.getvalue()).decode("ascii")
 
 
+def parametry_stron(pliki: list[tuple[str, bytes]]) -> tuple[dict, int] | None:
+    """(zapytanie o strony z danymi, liczba stron); None = dokument krótki, czytamy wszystkie strony."""
+    obrazy = miniatury(pliki)
+    if len(obrazy) < MIN_STRON_DO_WYBORU:
+        return None
+    tresc: list[dict] = []
+    for nr, obraz in enumerate(obrazy, start=1):
+        tresc += [{"type": "text", "text": f"Strona {nr}:"},
+                  {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                               "data": _jpeg_b64(obraz)}}]
+    tresc.append({"type": "text", "text": PYTANIE_STRONY})
+    return {"model": MODEL_STRON, "max_tokens": 500, "thinking": {"type": "disabled"},
+            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMAT_STRON}},
+            "messages": [{"role": "user", "content": tresc}]}, len(obrazy)
+
+
+def strony_z_odpowiedzi(tekst: str, ile: int) -> list[int] | None:
+    """Numery wskazanych stron; None, gdy odpowiedź nic nie zawęża (czytamy całość)."""
+    wybrane = sorted({n for n in json.loads(tekst)["strony"] if 1 <= n <= ile})
+    return wybrane if wybrane and len(wybrane) < ile else None
+
+
 def wybierz_strony(pliki: list[tuple[str, bytes]], client: anthropic.Anthropic) -> list[int] | None:
     """Numery stron (od 1, numeracja jak w podglądzie) z danymi budynku; None = czytamy wszystkie strony."""
     try:
-        obrazy = miniatury(pliki)
-        if len(obrazy) < MIN_STRON_DO_WYBORU:
+        zapytanie = parametry_stron(pliki)
+        if zapytanie is None:
             return None
-        tresc: list[dict] = []
-        for nr, obraz in enumerate(obrazy, start=1):
-            tresc += [{"type": "text", "text": f"Strona {nr}:"},
-                      {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                                   "data": _jpeg_b64(obraz)}}]
-        tresc.append({"type": "text", "text": PYTANIE_STRONY})
-        odp = client.messages.create(
-            model=MODEL_STRON, max_tokens=500, thinking={"type": "disabled"},
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMAT_STRON}},
-            messages=[{"role": "user", "content": tresc}])
-        tekst = "".join(b.text for b in odp.content if b.type == "text")
-        wybrane = sorted({n for n in json.loads(tekst)["strony"] if 1 <= n <= len(obrazy)})
+        parametry, ile = zapytanie
+        odp = client.messages.create(**parametry)
+        return strony_z_odpowiedzi("".join(b.text for b in odp.content if b.type == "text"), ile)
     except Exception:  # noqa: BLE001 — wybór stron to tylko oszczędność; przy każdym problemie czytamy całość
         return None
-    return wybrane if wybrane and len(wybrane) < len(obrazy) else None
 
 
 def przytnij(pliki: list[tuple[str, bytes]], wybrane: list[int]) -> list[tuple[str, bytes]]:
@@ -385,8 +404,12 @@ def odczytaj_audyt(pliki: list[tuple[str, bytes]], client: anthropic.Anthropic |
         import anthropic
         client = anthropic.Anthropic()
     wybrane = wybierz_strony(pliki, client)
-    wynik = przetworz_odpowiedz(
-        zapytaj_claude(przytnij(pliki, wybrane) if wybrane else pliki, client, dokladny), wybrane)
+    return wynik_odczytu(zapytaj_claude(przytnij(pliki, wybrane) if wybrane else pliki, client, dokladny), wybrane)
+
+
+def wynik_odczytu(surowa: dict, wybrane: list[int] | None = None) -> WynikOdczytu:
+    """Odpowiedź modelu → wynik; wybrane: numery stron, które dostał (gdy nie cały dokument)."""
+    wynik = przetworz_odpowiedz(surowa, wybrane)
     if wybrane:
         wynik.podsumowanie = (wynik.podsumowanie + f" Odczytano strony {', '.join(map(str, wybrane))} — "
                               "pozostałe nie zawierały danych budynku.").strip()

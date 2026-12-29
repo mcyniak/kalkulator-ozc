@@ -1,0 +1,315 @@
+"""Most między stroną a kalkulatorem: trzyma partię audytów i oddaje stronie gotowe do pokazania dane.
+
+Strona nie liczy niczego sama. Wszystkie wzory, odczyt audytów i statusy pochodzą z folderu ozc/ — tego samego, z którego
+korzysta program na Windows. Argumenty i wyniki to zwykłe słowniki, a pliki to bajty.
+"""
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.styles import Font
+
+from ozc import __version__, ai_odczyt, partia, purmo
+from ozc.dane import Dane, normalizuj_wartosc, opcje_listy
+from ozc.konfiguracja import wczytaj_konfiguracje
+from ozc.obliczenia import dopisane, etykieta_z_sekcja
+from ozc.podglad import jedna_strona, liczba_stron, wycinek
+from ozc.pola import POLA, POLA_WEJSCIOWE, SEKCJA_POLA, Sekcja
+
+audyty: dict[int, dict] = {}   # numer nadawany przy dodaniu — nie zmienia się po usunięciu innych audytów
+_numer = 0
+strefa_partii: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Opis pól — raz, przy starcie
+# ---------------------------------------------------------------------------
+
+def opis() -> dict:
+    pola, sekcje = {}, []
+    for p in POLA:
+        if isinstance(p, Sekcja):
+            sekcje.append({"tytul": p.tytul, "klucze": []})
+        elif p.rodzaj != "calc":
+            sekcje[-1]["klucze"].append(p.klucz)
+            pola[p.klucz] = {"etykieta": p.etykieta, "rodzaj": p.rodzaj, "jednostka": p.jednostka,
+                             "podpowiedz": p.podpowiedz, "dzial": re.sub(r"^[A-Z]?\d*\.\s*", "", SEKCJA_POLA[p.klucz]),
+                             "opcje": opcje_listy(p) if p.rodzaj == "list" else None}
+    return {"wersja": __version__, "pola": pola, "sekcje": sekcje, "model": ai_odczyt.MODEL,
+            "strefy": [{"nazwa": s["nazwa"], "theta_e": partia.stopnie(s["theta_e"])}
+                       for s in wczytaj_konfiguracje()["strefy"]]}
+
+
+def ustaw(wysokosc: float, okna_standard: bool) -> None:
+    cfg = wczytaj_konfiguracje()
+    cfg["geometria"]["wysokosc_kondygnacji"] = float(wysokosc)
+    cfg["norma"]["okna_standard_purmo"] = bool(okna_standard)
+    for a in audyty.values():
+        if a["dane"] is not None:
+            partia.policz(a)
+
+
+# ---------------------------------------------------------------------------
+# Wczytywanie
+# ---------------------------------------------------------------------------
+
+def dodaj(pliki: list, strefa: str | None, jest_klucz: bool) -> list[dict]:
+    """Rejestruje pliki; zwraca [{nr, tryb}], tryb: „program” (czyta się sam), „ai” albo „bez_klucza”."""
+    global _numer, strefa_partii
+    strefa_partii = strefa or None
+    wynik = []
+    for nazwa, zawartosc in partia.grupuj_pliki([(n, bytes(t)) for n, t in pliki]):
+        _numer += 1
+        a = partia.nieodczytany(nazwa, zawartosc)
+        if nazwa.lower().endswith(".xlsx") or partia.komputerowy(nazwa, zawartosc):
+            tryb = "program"
+        elif not jest_klucz:
+            tryb, a["blad"] = "bez_klucza", partia.BRAK_KLUCZA
+        else:
+            tryb = "ai"
+        a["czyta"] = tryb != "bez_klucza"
+        audyty[_numer] = a
+        wynik.append({"nr": _numer, "tryb": tryb})
+    return wynik
+
+
+def _gotowy(nr: int, a: dict) -> None:
+    a["czyta"] = False
+    partia.ustaw_strefe(a, strefa_partii)
+    if a["dane"] is not None:
+        partia.policz(a)
+    audyty[nr] = a
+
+
+def czytaj_program(nr: int) -> None:
+    a = audyty[nr]
+    _gotowy(nr, partia.odczytaj(a["nazwa"], a["pliki"], komp=not a["nazwa"].lower().endswith(".xlsx")))
+
+
+def ai_strony(nr: int) -> str | None:
+    """Zapytanie (JSON) o strony z danymi budynku; None = dokument krótki albo nie da się go tak podzielić."""
+    a = audyty[nr]
+    a["wybrane"], a["czyta"] = None, True
+    try:
+        z = ai_odczyt.parametry_stron(a["pliki"])
+    except Exception:  # noqa: BLE001 — wybór stron to tylko oszczędność
+        return None
+    if z is None:
+        return None
+    a["ile_stron"] = z[1]
+    return json.dumps(z[0], ensure_ascii=False)
+
+
+def ai_zapytanie(nr: int, odpowiedz_stron: str | None, dokladny: bool) -> str:
+    a = audyty[nr]
+    if odpowiedz_stron:
+        try:
+            a["wybrane"] = ai_odczyt.strony_z_odpowiedzi(odpowiedz_stron, a["ile_stron"])
+        except Exception:  # noqa: BLE001
+            a["wybrane"] = None
+    pliki = ai_odczyt.przytnij(a["pliki"], a["wybrane"]) if a["wybrane"] else a["pliki"]
+    return json.dumps(ai_odczyt.parametry_odczytu(pliki, dokladny), ensure_ascii=False)
+
+
+def ai_wynik(nr: int, stop: str | None, tekst: str, dokladny: bool) -> str | None:
+    """Przyjmuje odpowiedź modelu. Zwraca komunikat błędu albo None."""
+    stary = audyty[nr]
+    a = partia.nieodczytany(stary["nazwa"], stary["pliki"])
+    try:
+        w = ai_odczyt.wynik_odczytu(ai_odczyt.rozbierz_odpowiedz(stop, tekst), stary.get("wybrane"))
+    except Exception as e:  # noqa: BLE001 — odpowiedź modelu bywa niepełna, partia ma iść dalej
+        return ai_blad(nr, str(e))
+    partia.przyjmij_odczyt(a, w, przez_ai=True, dokladny=dokladny)
+    _gotowy(nr, a)
+    return None
+
+
+def ai_blad(nr: int, tekst: str) -> str:
+    """Nieudany odczyt; wcześniejsze dane (przy „Przeczytaj dokładniej”) zostają nietknięte."""
+    a = audyty[nr]
+    a["czyta"] = False
+    if a["dane"] is None:
+        a["blad"] = f"Błąd odczytu: {tekst}"
+    return tekst
+
+
+def do_ponowienia(nr: int) -> bool:
+    return audyty[nr]["dane"] is None and not audyty[nr]["czyta"]
+
+
+def usun(nr: int | None) -> None:
+    if nr is None:
+        audyty.clear()
+    else:
+        audyty.pop(nr, None)
+
+
+# ---------------------------------------------------------------------------
+# Widok
+# ---------------------------------------------------------------------------
+
+def lista() -> list[dict]:
+    return [{"nr": nr, "adres": partia.nazwa_audytu(a), "plik": a["nazwa"], "kW": partia.wynik_w_tabeli(a),
+             "status": "czyta" if a["czyta"] else partia.status(a), "zapisano": bool(a["zapisano"]),
+             "odczytany": a["dane"] is not None} for nr, a in audyty.items()]
+
+
+def szczegoly(nr: int) -> dict:
+    a = audyty[nr]
+    baza = {"nr": nr, "adres": partia.nazwa_audytu(a), "plik": a["nazwa"], "blad": a["blad"], "czyta": a["czyta"],
+            "strony": liczba_stron(a["pliki"]) if a["pliki"] and not a["czyta"] else 0, "zapisano": bool(a["zapisano"]),
+            "status": "czyta" if a["czyta"] else partia.status(a), "wynik": None, "odczytany": a["dane"] is not None}
+    if a["dane"] is None:
+        return baza
+    d: Dane = a["dane"]
+    braki, niepewne = partia.do_recznego(a)
+    dop = dopisane(d)
+    if a["wynik"]:
+        w = a["wynik"]
+        baza["wynik"] = {
+            "kW": partia.liczba_pl(w.phi_HL_kW), "na_m2": f"{w.phi_HL / w.pow_ogrzewana:.0f}",
+            "pow": f"{w.pow_ogrzewana:.0f}", "kubatura": f"{w.kubatura:.0f}", "strefa": d.get("strefa"),
+            "theta_e": partia.stopnie(w.theta_e), "zakres": partia.zakres_wyniku(a), "ostrzezenia": w.ostrzezenia,
+            "rozbicie": [{"nazwa": k, "kW": partia.liczba_pl(v / 1000), "udzial": v / w.phi_HL}
+                         for k, v in sorted(w.rozbicie().items(), key=lambda kv: -kv[1])],
+            "kroki": w.kroki}
+    return baza | {
+        "podsumowanie": a["podsumowanie"], "przez_ai": bool(a.get("przez_ai")), "dokladny": bool(a.get("dokladny")),
+        "pytania": [p.tekst for p in a["pytania"] if not p.klucze],
+        "braki": braki, "niepewne": niepewne, "dopisane": dop,
+        "wartosci": {k: partia.stara_wartosc(p, d) for k, p in POLA_WEJSCIOWE.items()},
+        "zrodla": {k: z for k, z in d.zrodla.items() if d.get(k) is not None}, "uwagi": d.uwagi,
+        "miejsca": [k for k in POLA_WEJSCIOWE if a["pliki"] and partia.miejsce_pola(a, k)]}
+
+
+def zmien(nr: int, klucz: str, wartosc: str) -> dict:
+    """Poprawka jednego pola. Zła wartość nie trafia do danych — wraca komunikat przy polu."""
+    a = audyty[nr]
+    pole = POLA_WEJSCIOWE[klucz]
+    try:
+        normalizuj_wartosc(pole, wartosc)
+    except ValueError as e:
+        return {"blad_pola": str(e).split("”: ", 1)[-1]}
+    partia.zastosuj(a, {klucz: wartosc.strip()}, potwierdzone=set())
+    return szczegoly(nr)
+
+
+def zatwierdz(nr: int) -> str | None:
+    """Przyjmuje wartości niepewne jako sprawdzone. Zwraca powód, dla którego nie można zapisać, albo None."""
+    a = audyty[nr]
+    _, niepewne = partia.do_recznego(a)
+    partia.zastosuj(a, {k: partia.stara_wartosc(POLA_WEJSCIOWE[k], a["dane"]) for k in niepewne}, set(niepewne))
+    braki, _ = partia.do_recznego(a)
+    if braki:
+        return "Uzupełnij: " + ", ".join(etykieta_z_sekcja(k) for k in braki)
+    if not a["wynik"]:
+        return a["blad"] or "Nie udało się policzyć OZC."
+    return None
+
+
+def gotowe() -> list[int]:
+    return [nr for nr, a in audyty.items() if not a["czyta"] and partia.status(a) == "gotowe"]
+
+
+def nastepny(nr: int) -> int | None:
+    numery = [n for n, a in audyty.items() if not a["czyta"]]
+    if not numery:
+        return None
+    i = partia.nastepny([audyty[n] for n in numery], numery.index(nr) if nr in numery else -1)
+    return None if i is None else numery[i]
+
+
+def _jpeg(obraz) -> bytes:
+    bufor = io.BytesIO()
+    obraz.save(bufor, "JPEG", quality=85)
+    return bufor.getvalue()
+
+
+def strona(nr: int, numer_strony: int) -> bytes | None:
+    obraz = jedna_strona(audyty[nr]["pliki"], numer_strony)
+    return _jpeg(obraz) if obraz else None
+
+
+_ostatnia: tuple | None = None  # wycinki pól leżą zwykle na tej samej stronie — nie rysujemy jej za każdym razem
+
+
+def wycinek_pola(nr: int, klucz: str) -> dict | None:
+    global _ostatnia
+    a = audyty[nr]
+    m = partia.miejsce_pola(a, klucz)
+    if not m or not a["pliki"]:
+        return None
+    if not _ostatnia or _ostatnia[0] != (nr, a["id"], m.strona):
+        _ostatnia = ((nr, a["id"], m.strona), jedna_strona(a["pliki"], m.strona))
+    return {"strona": m.strona, "obraz": _jpeg(wycinek(_ostatnia[1], m))} if _ostatnia[1] else None
+
+
+# ---------------------------------------------------------------------------
+# Raport i eksport
+# ---------------------------------------------------------------------------
+
+def raport(nr: int) -> dict:
+    """Word, PDF i Excel z danymi — te same pliki, które program na Windows zapisuje w folderze adresu."""
+    import raport_pdf  # ciężkie biblioteki raportu doczytują się po starcie strony
+    from ozc import raport as r, raport_word
+    raport_word.docx_na_pdf = raport_pdf.docx_na_pdf
+    a = audyty[nr]
+    katalog = Path(tempfile.mkdtemp())
+    try:
+        folder = r.zapisz_adres(katalog, a["dane"], a["wynik"], [], a["pytania"])
+        s = json.loads((folder / "wynik.json").read_text(encoding="utf-8"))
+        docx, pdf = Path(s["raport_docx"]), Path(s["raport_pdf"])
+        a["zapisano"] = folder.name
+        return {"id": folder.name, "adres": s["adres"] or a["nazwa"], "kW": s["phi_HL_kW"], "obliczono": s["obliczono"],
+                "nazwa": docx.stem, "docx": docx.read_bytes(), "pdf": pdf.read_bytes(),
+                "xlsx": (folder / "dane.xlsx").read_bytes()}
+    finally:
+        shutil.rmtree(katalog, ignore_errors=True)
+
+
+def tabela_excel(adresy: list[dict]) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "OZC"
+    for j, t in enumerate(("Adres", "OZC [kW]", "Obliczono", "Raport"), start=1):
+        ws.cell(1, j, t).font = Font(bold=True)
+    for i, a in enumerate(adresy, start=2):
+        for j, v in enumerate((a["adres"], a["kW"], a["obliczono"][:16].replace("T", " "), a["nazwa"]), start=1):
+            ws.cell(i, j, v)
+    for kol, szer in zip("ABCD", (45, 10, 18, 70)):
+        ws.column_dimensions[kol].width = szer
+    bufor = io.BytesIO()
+    wb.save(bufor)
+    return bufor.getvalue()
+
+
+def spakuj(pliki: list) -> bytes:
+    import zipfile
+    bufor = io.BytesIO()
+    with zipfile.ZipFile(bufor, "w", zipfile.ZIP_DEFLATED) as z:
+        for nazwa, tresc in pliki:
+            z.writestr(nazwa, bytes(tresc))
+    return bufor.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Kontrola Purmo
+# ---------------------------------------------------------------------------
+
+def kontrola_purmo(nazwa: str, tresc) -> dict:
+    try:
+        p = purmo.wczytaj(bytes(tresc), nazwa)
+    except purmo.BladPurmo as e:
+        return {"plik": nazwa, "blad": str(e)}
+    except Exception:  # noqa: BLE001 — obcy lub uszkodzony plik nie zatrzymuje pozostałych
+        return {"plik": nazwa, "blad": "Nie udało się odczytać pliku."}
+    uwagi = purmo.sprawdz(p)
+    w = partia.wiersz_purmo(p, uwagi)
+    return {"plik": nazwa, "wiersz": w | {"Ocena": w["Ocena"][0]},
+            "uwagi": [{"waga": u.waga, "tekst": u.tekst} for u in sorted(uwagi, key=lambda u: u.waga != "błąd")]}

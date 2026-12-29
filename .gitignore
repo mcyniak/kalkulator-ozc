@@ -23,3 +23,5 @@ testy/dane/purmo_*
 # Sekrety
 .env
 *.key
+web-dist/
+web-cache/
